@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLOMORI | Your Style, Remembered</title>
-  <link rel="stylesheet" href="./css/styles.css">
+  <link rel="stylesheet" href="./css/styles.css?v=camera-1">
   <link rel="stylesheet" href="./css/responsive.css">
   <link rel="stylesheet" href="./css/data-management.css">
   <link rel="stylesheet" href="./css/ui-polish.css">
-  <script type="module" src="./js/main.js?v=9b3dc7b"></script>
+  <script type="module" src="./js/main.js?v=camera-1"></script>
   <script type="module" src="./js/ui-polish.js"></script>
   <link rel="stylesheet" href="./css/brand-final.css">
 
@@ -419,14 +419,19 @@
         <fieldset id="wardrobe-fields" class="form-fields" disabled>
           <legend class="visually-hidden">옷 정보</legend>
           <div class="wardrobe-photo-area">
-            <label for="wardrobe-photo">사진 <span class="optional-label">선택</span></label>
+            <p id="wardrobe-photo-label" class="wardrobe-photo-label">사진 <span class="optional-label">선택</span></p>
             <div class="wardrobe-photo-stage">
               <img id="wardrobe-preview" class="wardrobe-preview" alt="등록할 옷 사진" hidden>
               <p id="wardrobe-photo-placeholder" class="photo-placeholder">사진을 추가하면 여기에 표시돼요.</p>
             </div>
-            <input id="wardrobe-photo" name="photo" type="file"
-                   accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                   aria-describedby="wardrobe-photo-hint wardrobe-file-info">
+            <div class="wardrobe-photo-picker" role="group" aria-labelledby="wardrobe-photo-label">
+              <button type="button" id="wardrobe-take-photo" class="button">사진 촬영</button>
+              <button type="button" id="wardrobe-pick-photo" class="button secondary-button"
+                      aria-describedby="wardrobe-photo-hint">사진 선택</button>
+              <input type="file" id="wardrobe-camera" accept="image/*" capture="environment" hidden>
+              <input type="file" id="wardrobe-photo" name="photo"
+                     accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+            </div>
             <p id="wardrobe-photo-hint" class="input-hint">JPG, PNG, WEBP 사진을 올릴 수 있어요.<br>파일은 5MB 이하, 사진 크기는 1,600만 픽셀 이하여야 해요.</p>
             <small id="wardrobe-file-info" class="wardrobe-file-info"></small>
             <div class="wardrobe-photo-actions">

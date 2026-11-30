@@ -6,11 +6,34 @@ import {
   validateItem, validateWardrobeInput, validatePhotoFile, imageSource, itemTitle, metadataEqual,
 } from "./wardrobe-model.js";
 
+// Prepare a camera-sized upload locally, including photos taken in high-resolution mode.
+async function cameraJpeg(file) {
+  const image = new Image();
+  const url = URL.createObjectURL(file);
+  try {
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext("2d", { alpha: false }).drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!jpeg) throw new Error();
+    return new File([jpeg], "촬영한 옷.jpg", { type: "image/jpeg" });
+  } catch {
+    throw new Error("촬영한 사진을 읽지 못했어요. 다시 촬영하거나 JPG 사진을 선택해 주세요.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function createWardrobeController({ navigate, replaceRoute, onSessionChange, onSessionExpired }) {
   const $ = (id) => document.getElementById(id);
   const form = $("wardrobe-form");
   const fields = $("wardrobe-fields");
   const photo = $("wardrobe-photo");
+  const camera = $("wardrobe-camera");
   const preview = $("wardrobe-preview");
   let epoch = 0, photoEpoch = 0;
   let activeRoute = null, ownerId = null, currentItem = null;
@@ -77,6 +100,7 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
   function clearFile() {
     selectedFile = null;
     photo.value = "";
+    camera.value = "";
     photoReady = true;
     photoError = "";
     photoRetry = false;
@@ -168,7 +192,7 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
   function showValidation(error) {
     const ids = {
       category: "wardrobe-category", type: "wardrobe-type", color: "wardrobe-color",
-      fit: "wardrobe-fit", seasons: "wardrobe-seasons-options", photo: "wardrobe-photo",
+      fit: "wardrobe-fit", seasons: "wardrobe-seasons-options", photo: "wardrobe-pick-photo",
     };
     message(error.message);
     const target = $(ids[error.field] || "wardrobe-type");
@@ -308,33 +332,44 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
       if (live(ticket)) { buttons(); form.setAttribute("aria-busy", "false"); }
     }
   }
-  function chooseFile() {
-    if (busy) return;
-    selectedFile = photo.files?.[0] || null;
+  async function chooseFile(event) {
+    const picker = event.currentTarget;
+    const file = picker.files?.[0];
+    if (busy || !ready || !file) return;
+    picker.value = "";
+    selectedFile = file;
     photoRetry = false;
-    if (!selectedFile) { clearFile(); message(); return; }
     photoReady = false;
     photoError = "";
     releasePreview();
-    $("wardrobe-file-info").textContent = selectedFile.name;
-    try { validatePhotoFile(selectedFile); }
-    catch (error) {
+    const ticket = epoch;
+    const photoTicket = photoEpoch;
+    const current = () => live(ticket) && photoTicket === photoEpoch;
+    const placeholder = $("wardrobe-photo-placeholder");
+    placeholder.hidden = false;
+    placeholder.textContent = "사진을 준비하고 있어요.";
+    $("wardrobe-file-info").textContent = file.name;
+    message("사진을 확인하고 있어요.", "info");
+    buttons();
+    try {
+      const prepared = picker === camera ? await cameraJpeg(file) : file;
+      if (!current()) return;
+      selectedFile = validatePhotoFile(prepared);
+      $("wardrobe-file-info").textContent = selectedFile.name;
+    } catch (error) {
+      if (!current()) return;
       photoError = error.message;
-      $("wardrobe-photo-placeholder").hidden = false;
-      $("wardrobe-photo-placeholder").textContent = "다른 사진을 선택하거나 사진 선택을 취소해 주세요.";
+      placeholder.textContent = "다른 사진을 선택하거나 다시 촬영해 주세요.";
       message(photoError);
       buttons();
       return;
     }
-    const ticket = epoch;
-    const photoTicket = photoEpoch;
     previewUrl = URL.createObjectURL(selectedFile);
     preview.alt = "선택한 의류 사진 미리보기";
     preview.hidden = false;
-    $("wardrobe-photo-placeholder").hidden = true;
-    message("사진을 확인하고 있어요.", "info");
+    placeholder.hidden = true;
     preview.onload = () => {
-      if (!live(ticket) || photoTicket !== photoEpoch) return;
+      if (!current()) return;
       if (!preview.naturalWidth || !preview.naturalHeight
         || preview.naturalWidth * preview.naturalHeight > MAX_IMAGE_PIXELS) {
         photoError = "사진은 가로 × 세로 1,600만 픽셀 이하로 선택해 주세요.";
@@ -347,7 +382,7 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
       buttons();
     };
     preview.onerror = () => {
-      if (!live(ticket) || photoTicket !== photoEpoch) return;
+      if (!current()) return;
       photoError = "사진을 읽지 못했습니다. 다른 JPG, PNG 또는 WEBP 사진을 선택해 주세요.";
       photoReady = false;
       message(photoError);
@@ -475,7 +510,10 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
   }
   form.addEventListener("submit", (event) => { event.preventDefault(); void save(); });
   form.addEventListener("input", () => { if (photoRetry && !busy) { photoRetry = false; buttons(); } });
+  $("wardrobe-pick-photo").addEventListener("click", () => photo.click());
+  $("wardrobe-take-photo").addEventListener("click", () => camera.click());
   photo.addEventListener("change", chooseFile);
+  camera.addEventListener("change", chooseFile);
   $("wardrobe-clear-file").addEventListener("click", () => {
     if (!busy) { clearFile(); message("사진 선택을 취소했어요.", "info"); }
   });

@@ -186,7 +186,13 @@ h1[tabindex="-1"]:focus { outline: none; }
 .wardrobe-fields-grid .field-row > * { min-width: 0; }
 .optional-label { margin-left: 4px; color: #666; font-size: 12px; font-weight: 400; }
 .wardrobe-photo-area { width: min(100%, 400px); margin: 0 auto 40px; min-width: 0; text-align: left; }
-.wardrobe-photo-area > label { display: block; margin-bottom: 12px; font-size: 15px; }
+.wardrobe-photo-label { margin: 0 0 12px; font-size: 15px; }
+.wardrobe-photo-picker { display: flex; gap: 10px; }
+.wardrobe-photo-picker .button { flex: 1; min-width: 0; min-height: 44px; padding: 8px 12px; }
+#wardrobe-take-photo { display: none; }
+@media (any-pointer: coarse) {
+  #wardrobe-take-photo { display: inline-flex; }
+}
 .wardrobe-photo-stage { display: flex; align-items: center; justify-content: center; min-height: 200px; margin-bottom: 16px; overflow: hidden; border: 1px solid #e1e1e1; border-radius: 2px; background: #f5f5f5; }
 .wardrobe-preview { display: block; width: 100%; max-height: 300px; object-fit: contain; }
 .settings-form input[type="file"] { min-width: 0; max-width: 100%; padding: 8px; font-size: 14px; }
