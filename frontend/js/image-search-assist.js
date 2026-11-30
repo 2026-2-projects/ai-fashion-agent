@@ -1,5 +1,5 @@
 /**
- * Human-readable fallback for a recommended garment whose image cannot be trusted.
+ * Garment details, manual shopping searches and product image fallback messages.
  * Uses ONLY already returned recommendation/item fields; never generates facts.
  * External shopping navigation is user-initiated and does not consume SerpApi credits.
  */
@@ -77,11 +77,8 @@ export function createGarmentDetails(item, style) {
   return details;
 }
 
-export function createImageSearchAssist(item, details, cause = "not_found") {
-  const guide = node("section", "cm-image-search-assist");
-  guide.setAttribute("aria-label", `${item.name} 검색 안내`);
-  const title = node("p", "cm-image-assist-heading", "사진 대신 추천 의류 정보를 확인해 주세요");
-  const notice = node("p", "cm-image-assist-description", explanation(cause, item));
+export function createManualSearch(item) {
+  const search = node("div", "cm-manual-search");
   const query = manualSearchQuery(item);
   const searchHeader = node("p", "cm-image-search-label", "직접 검색할 때 사용할 검색어");
   const searchText = node("code", "cm-image-search-query", query);
@@ -110,6 +107,15 @@ export function createImageSearchAssist(item, details, cause = "not_found") {
     }
   });
   actions.append(copy);
-  guide.append(title, notice, details, searchHeader, searchText, actions, copyStatus);
+  search.append(searchHeader, searchText, actions, copyStatus);
+  return search;
+}
+
+export function createImageSearchAssist(item, details, searchControls, cause = "not_found") {
+  const guide = node("section", "cm-image-search-assist");
+  guide.setAttribute("aria-label", `${item.name} 검색 안내`);
+  const title = node("p", "cm-image-assist-heading", "사진 대신 추천 의류 정보를 확인해 주세요");
+  const notice = node("p", "cm-image-assist-description", explanation(cause, item));
+  guide.append(title, notice, details, searchControls);
   return guide;
 }

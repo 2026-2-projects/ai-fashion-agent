@@ -23,6 +23,8 @@
 }
 #recommendation .cm-image-assist-details dt,#saved .cm-image-assist-details dt {color:var(--cm-muted,#707a72)}
 #recommendation .cm-image-assist-details dd,#saved .cm-image-assist-details dd {margin:0;color:var(--cm-ink,#1f2925);font-weight:600}
+#recommendation .look-image-meta > .cm-manual-search,
+#saved .look-image-meta > .cm-manual-search { margin-top:12px; }
 #recommendation .cm-image-search-label,#saved .cm-image-search-label {font-size:12px;margin:0 0 6px;color:var(--cm-forest,#24493e);font-weight:650}
 #recommendation .cm-image-search-query,#saved .cm-image-search-query {
   display:block;user-select:text;white-space:normal;overflow-wrap:anywhere;background:#fff;

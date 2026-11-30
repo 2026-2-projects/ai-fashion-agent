@@ -2,7 +2,7 @@ import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js"
 import { createLookInteractions } from "./interactions.js";
 import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js";
 import { isPlausibleProductImage } from "./product-image-check.js";
-import { createGarmentDetails, createImageSearchAssist } from "./image-search-assist.js";
+import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js";
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
 import {
   buildRecommendationRequest, validateRecommendation, validateLookImages,
@@ -163,6 +163,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   }
   function renderImage(item, lookId, index, style) {
     const details = createGarmentDetails(item, style);
+    const searchControls = createManualSearch(item);
     const caption = element("figcaption", "look-image-meta");
     if (item.origin === "google_shopping") caption.append(details);
     else caption.append(element("p", "", SLOT_LABELS[item.slot]), element("p", "", item.name));
@@ -194,7 +195,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
         label.textContent = "사진을 표시하지 못했어요.";
         figure.classList.add("cm-image-absent");
         if (!caption.querySelector(".cm-image-search-assist")) {
-          caption.append(createImageSearchAssist(item, details, "load_error"));
+          caption.append(createImageSearchAssist(item, details, searchControls, "load_error"));
         }
         // A failed image URL never triggers a new product-search request.
       });
@@ -216,7 +217,9 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       } else if (item.image.source_name) caption.append(element("p", "", item.image.source_name));
     }
     if (item.status !== "found" || mismatched) {
-      caption.append(createImageSearchAssist(item, details, mismatched ? "mismatch" : "not_found"));
+      caption.append(createImageSearchAssist(item, details, searchControls, mismatched ? "mismatch" : "not_found"));
+    } else if (item.origin === "google_shopping") {
+      caption.append(searchControls);
     }
     figure.dataset.slot = item.slot;
     figure.dataset.lookId = String(lookId);

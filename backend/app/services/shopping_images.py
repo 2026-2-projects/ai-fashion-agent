@@ -212,9 +212,11 @@ class ShoppingImageService:
         return self._error_ttl_seconds
 
     def _search(self, name: str, slot: str) -> ShoppingImageResult:
+        qualifiers = {"top": "의류", "shoes": ""}
+        qualifier = qualifiers.get(slot, SLOT_TERMS[slot][0])
         params = {
             "engine": "google_shopping",
-            "q": f"{name} {SLOT_TERMS[slot][0]}",
+            "q": f"{name} {qualifier}".strip(),
             "gl": COUNTRY,
             "hl": LANGUAGE,
             "device": DEVICE,
@@ -271,8 +273,125 @@ def _optional_text(value: object) -> str | None:
     return normalized or None
 
 
-# CLOMORI_IMAGE_RELEVANCE_V2
-# Reject obviously unrelated shopping products BEFORE scoring; do not spend extra searches.
+# Merchant titles often omit color or fit and use a different term for the same garment.
+# Positive garment evidence is required even when the search query is specific.
+TEES = r"티셔츠|티\s?샤츠|반팔티|반소매티|(?:^|[^a-z])(?:t[\s-]?shirts?|tees?)(?![a-z])"
+SHIRTS = r"셔츠|남방|(?:^|[^a-z])shirts?(?![a-z])|버튼\s*다운|버튼\s*업|button[\s-]?(?:down|up)"
+SNEAKERS = (
+    r"스니커|운동화|캔버스\s*(?:화|슈즈)|코트화|테니스화"
+    r"|러닝화|런닝화|독일군|sneaker|trainer|canvas\s+shoes?"
+    r"|high[\s-]?tops?|low[\s-]?tops?|하이[탑톱컷]|로우[탑톱컷]"
+    r"|척\s*(?:테일러|70)|chuck\s*(?:taylor|70)"
+    r"|(?:아디다스|adidas)\s*(?:삼바|samba)"
+)
+TOP_RULES = (
+    (
+        r"맨투맨|스웨트셔츠|스웻셔츠|sweatshirts?",
+        r"맨투맨|스웨트셔츠|스웻셔츠|sweatshirts?",
+        r"후드|hood",
+    ),
+    (r"후드티|후디|hoodie", r"후드|후디|hood", r"집업|zip[\s-]?up"),
+    (
+        r"니트\s*베스트|knit\s*vest",
+        r"(?:니트|스웨터|knit|sweater)\s*(?:베스트|vest|조끼)",
+        r"셔츠|shirt",
+    ),
+    (TEES + r"|반팔\s*$", TEES + r"|반팔|반소매", r"슬리브리스|민소매|sleeveless"),
+    (
+        SHIRTS,
+        SHIRTS,
+        TEES + r"|슬리브리스|민소매|sleeveless|스웨트셔츠|스웻셔츠"
+        r"|sweatshirt|shirt[\s-]?dress|\bdress\b(?![\s-]+shirts?\b)",
+    ),
+    (r"니트|스웨터|sweater|knit", r"니트|스웨터|knit|sweater|풀오버|pullover", r"베스트|조끼|vest"),
+    (
+        r".",
+        r"셔츠|후드|후디|니트|스웨터|베스트|조끼|블라우스|맨투맨|탑|shirt|knit|vest|blouse|sweater|hoodie|\btop\b",
+        None,
+    ),
+)
+SHOE_RULES = (
+    (
+        r"로퍼|loafer",
+        r"로퍼|loafer|드라이빙\s*슈즈|driving\s*shoes?",
+        r"운동화|스니커|sneaker|trainer|부츠|boots?|슬리퍼|샌들|sandal",
+    ),
+    (
+        SNEAKERS,
+        SNEAKERS,
+        r"로퍼|loafer|슬리퍼|slipper|샌들|sandal|부츠|\bboots?\b|구두|펌프스|pumps|하이힐",
+    ),
+    (r"부츠|\bboots?\b", r"부츠|\bboots?\b", r"로퍼|스니커|sneaker|샌들"),
+    (r"샌들|sandal", r"샌들|sandal", r"부츠|스니커|sneaker"),
+    (r".", SNEAKERS + r"|신발|슈즈|구두|로퍼|부츠|샌들|슬리퍼|shoes?|loafer|boots?|sandal", None),
+)
+WRONG_PRODUCT = {
+    "top": (
+        r"옷걸이|행거|헹거|hanger|clothing rack|garment rack"
+        r"|카라핀|커프스\s*링크|cufflinks?|옷커버|의류커버"
+        r"|팬츠|바지|반바지|쇼츠|스커트|치마|원피스|신발|신발끈"
+        r"|스니커|재킷|자켓"
+        r"|\b(?:pants|shorts|trousers|jeans|skirt|shoes?|jacket)\b"
+    ),
+    "shoes": (
+        r"팬츠|바지|셔츠|재킷|자켓|양말|깔창|신발\s*끈|운동화\s*끈|슈\s*레이스"
+        r"|신발장|슈트리|신발\s*(?:가방|주머니|커버)|슈즈\s*백"
+        r"|풋커버|클리너|인솔|슈참|지비츠"
+        r"|\b(?:socks?|insoles?|shoe[\s-]?laces?|laces?"
+        r"|shoe[\s-]?(?:bag|cover|tree|charm|cleaner)s?|shirts?|pants|shorts)\b"
+    ),
+}
+COLOR_TERMS = (
+    r"블랙|검정|검은|black",
+    r"화이트|흰색|흰\s|하얀|white|ivory|아이보리",
+    r"차콜|charcoal|그레이|grey|gray|회색",
+    r"네이비|navy|인디고|indigo|블루|blue|청색|파랑",
+    r"베이지|beige|크림|cream",
+    r"브라운|brown|갈색",
+    r"올리브|olive|카키|khaki|그린|green|초록",
+    r"레드|\bred\b|빨강|빨간",
+    r"핑크|pink|분홍",
+    r"옐로우|yellow|노랑",
+    r"퍼플|purple|보라",
+)
+SHOE_HEIGHT_TERMS = (
+    r"하이[탑톱컷]|high[\s-]?(?:tops?|cut)",
+    r"로우[탑톱컷]|low[\s-]?(?:tops?|cut)",
+)
+SHIRT_FIT_TERMS = (
+    r"와이드|루즈\s*핏|오버\s*(?:핏|사이즈)|wide|loose|oversiz",
+    r"스키니|슬림|skinny|slim",
+)
+
+WIDE_COLLAR = re.compile(r"(?:와이드|wide)[\s-]*(?:칼라|카라|collar)")
+
+
+def _matches_garment(name: str, title: str, slot: str) -> bool:
+    if re.search(WRONG_PRODUCT[slot], title):
+        return False
+    rules = TOP_RULES if slot == "top" else SHOE_RULES
+    for requested, accepted, rejected in rules:
+        if re.search(requested, name):
+            return bool(re.search(accepted, title)) and not (
+                rejected and re.search(rejected, title)
+            )
+    return False
+
+
+def _attribute_score(name: str, title: str, slot: str) -> int | None:
+    score = 0
+    shape_terms = SHOE_HEIGHT_TERMS if slot == "shoes" else SHIRT_FIT_TERMS
+    for terms in (COLOR_TERMS, shape_terms):
+        requested = {term for term in terms if re.search(term, name)}
+        if not requested:
+            continue
+        listed = {term for term in terms if re.search(term, title)}
+        if listed and requested.isdisjoint(listed):
+            return None
+        score += len(requested & listed)
+    return score
+
+
 def _category_matches(name: str, title: str, slot: str) -> bool:
     if not title:
         return False
@@ -280,35 +399,47 @@ def _category_matches(name: str, title: str, slot: str) -> bool:
     if re.search(r"guitar|music man|stingray|악기|전자기타|피규어|책|가구|키링", t):
         return False
     rules: list[tuple[str, str, str]] = []
-    if slot == "top":
+    if slot in {"top", "shoes"}:
+        return _matches_garment(n, t, slot)
+    if slot == "bottom":
         rules = [
-            (r"후드티|후디|hoodie", r"후드|후디|hood", r"팬츠|바지|신발"),
-            (r"티셔츠|t.?shirt|반팔", r"티셔츠|t.?shirt|tee|반팔", r"팬츠|바지|슬리브리스"),
-            (r"셔츠|남방|shirt", r"셔츠|남방|shirt", r"티셔츠|t.?shirt|슬리브리스|민소매|sleeveless|쇼츠|팬츠|바지"),
-            (r"니트|스웨터|knit", r"니트|스웨터|knit|sweater", r"팬츠|바지|신발"),
-            (r".", r"셔츠|티셔츠|후드|니트|스웨터|베스트|조끼|블라우스|탑|top|shirt|knit|vest|blouse|sweater|hoodie", r"팬츠|바지|신발|스니커"),
-        ]
-    elif slot == "bottom":
-        rules = [(r".", r"팬츠|바지|슬랙스|데님|청바지|trousers|jeans|pants|jogger|denim", r"스커트|치마|skirt|원피스|dress|쇼츠|shorts|반바지|하프.?팬츠|bermuda|jorts")]
-    elif slot == "shoes":
-        rules = [
-            (r"로퍼|loafer", r"로퍼|loafer|드라이빙.?슈즈", r"운동화|스니커|sneaker|부츠|boots"),
-            (r".", r"신발|슈즈|운동화|스니커|sneaker|shoes|nike|adidas|converse|로퍼|loafer|부츠|boots", r"바지|팬츠|셔츠|코트|자켓"),
+            (
+                r".",
+                r"팬츠|바지|슬랙스|데님|청바지|trousers|jeans|pants|jogger|denim",
+                r"스커트|치마|skirt|원피스|dress|쇼츠|shorts|반바지|하프.?팬츠|bermuda|jorts",
+            )
         ]
     elif slot == "outer":
-        rules = [(r"코트|coat", r"코트|coat", r"팬츠|바지|셔츠|신발|스니커") ,
-                 (r".", r"자켓|재킷|점퍼|블루종|패딩|바람막이|코트|jacket|coat|outer|jumper", r"팬츠|바지|셔츠|신발|기타")]
+        rules = [
+            (r"코트|coat", r"코트|coat", r"팬츠|바지|셔츠|신발|스니커"),
+            (
+                r".",
+                r"자켓|재킷|점퍼|블루종|패딩|바람막이|코트|jacket|coat|outer|jumper",
+                r"팬츠|바지|셔츠|신발|기타",
+            ),
+        ]
     elif slot == "accessory":
-        rules = [(r".", r"가방|모자|캡|벨트|스카프|목걸이|귀걸이|bag|cap|hat|belt|scarf|necklace|ring", r"팬츠|바지|코트|셔츠")]
+        rules = [
+            (
+                r".",
+                r"가방|모자|캡|벨트|스카프|목걸이|귀걸이|bag|cap|hat|belt|scarf|necklace|ring",
+                r"팬츠|바지|코트|셔츠",
+            )
+        ]
     for required, accepted, rejected in rules:
         if re.search(required, n):
             if re.search(rejected, t) or not re.search(accepted, t):
                 return False
             # A requested full-length/wide trouser should not become shorts or slim trousers.
-            if slot == "bottom" and re.search(r"와이드|wide", n) and re.search(r"슬림|스키니|skinny|slim.fit", t):
+            if (
+                slot == "bottom"
+                and re.search(r"와이드|wide", n)
+                and re.search(r"슬림|스키니|skinny|slim.fit", t)
+            ):
                 return False
             return True
     return False
+
 
 def _select_candidate(
     raw_results: list[object],
@@ -316,7 +447,7 @@ def _select_candidate(
     slot: str,
 ) -> ShoppingImageResult | None:
     query_tokens = set(TOKEN_PATTERN.findall(_normalize_text(name)))
-    candidates: list[tuple[int, int, str, ShoppingImageResult]] = []
+    candidates: list[tuple[int, int, int, str, ShoppingImageResult]] = []
 
     for fallback_position, raw in enumerate(raw_results, start=1):
         if not isinstance(raw, dict):
@@ -329,6 +460,13 @@ def _select_candidate(
         if not _category_matches(name, title or "", slot):
             continue
         normalized_title = _normalize_text(title)
+        if slot == "top":
+            normalized_title = WIDE_COLLAR.sub("", normalized_title)
+        attribute_score = (
+            _attribute_score(name, normalized_title, slot) if slot in {"top", "shoes"} else 0
+        )
+        if attribute_score is None:
+            continue
         title_tokens = set(TOKEN_PATTERN.findall(normalized_title))
         token_score = len(query_tokens & title_tokens)
         slot_score = 2 if any(term in normalized_title for term in SLOT_TERMS[slot]) else 0
@@ -343,9 +481,10 @@ def _select_candidate(
             source_name=_optional_text(raw.get("source")),
             source_url=_https_url(raw.get("product_link")),
         )
-        candidates.append((-(token_score + slot_score), position, title or "", result))
+        candidates.append(
+            (-attribute_score, -(token_score + slot_score), position, title or "", result)
+        )
 
     if not candidates:
         return None
-    candidates.sort(key=lambda candidate: (candidate[0], candidate[1], candidate[2]))
-    return candidates[0][3]
+    return min(candidates, key=lambda candidate: candidate[:-1])[-1]

@@ -4,6 +4,7 @@
 import { validateRecommendation, validateLookImages } from "./recommendation-model.js";
 
 const PREFIX = "clomori:last-recommendation:v1:";
+const SHOPPING_MATCH_VERSION = 2;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 160_000;
 const key = ownerId => PREFIX + ownerId;
@@ -45,7 +46,7 @@ export function saveRecommendationSnapshot(ownerId, memory) {
       const value = memory.draft?.[field];
       draft[field] = typeof value === "string" ? value.slice(0, field === "message" ? 1000 : 100) : "";
     }
-    const value = JSON.stringify({ v: 1, ownerId, at: Date.now(), draft, result, images });
+    const value = JSON.stringify({ v: 1, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, images });
     if (value.length > MAX_BYTES) return false;
     s.setItem(key(ownerId), value);
     return true;
@@ -73,6 +74,8 @@ export function loadRecommendationSnapshot(ownerId) {
       const look = result.looks.find(x => x.look_id === entry.lookId);
       if (!look) throw Error("Unknown look");
       validateLookImages(entry.data, result.recommendation_id, look);
+      // Keep the outfit when shopping matches need refreshing for a new matching policy.
+      if (look.look_id <= 3 && cached.shoppingMatchVersion !== SHOPPING_MATCH_VERSION) continue;
       // A reload after enabling shopping search must allow the user to request photos again.
       if (entry.data.items.some(item => item.status === "provider_disabled")) continue;
       images.set(entry.lookId, { phase: "ready", expanded: entry.expanded === true,

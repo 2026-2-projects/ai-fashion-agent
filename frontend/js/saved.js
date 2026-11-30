@@ -1,7 +1,7 @@
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
 import { isPlausibleProductImage } from "./product-image-check.js";
-import { createGarmentDetails, createImageSearchAssist } from "./image-search-assist.js";
+import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js";
 import { loadRecommendationSnapshot } from "./recommendation-snapshot.js";
 // CLOMORI_IMAGE_LAYOUT_PARITY_V5
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
@@ -130,6 +130,7 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
   }
   function renderImage(item, style) {
     const details = createGarmentDetails(item, style);
+    const searchControls = createManualSearch(item);
     const caption = element("figcaption", "look-image-meta");
     if (item.origin === "google_shopping") caption.append(details);
     else caption.append(element("p", "", SLOT_LABELS[item.slot]), element("p", "", item.name));
@@ -153,7 +154,7 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
         image.hidden = true; placeholder.hidden = false; placeholder.textContent = "사진을 표시하지 못했어요.";
         figure.classList.add("cm-image-absent");
         if (!caption.querySelector(".cm-image-search-assist")) {
-          caption.append(createImageSearchAssist(item, details, "load_error"));
+          caption.append(createImageSearchAssist(item, details, searchControls, "load_error"));
         }
       });
       image.src = item.image.url; frame.append(image);
@@ -170,7 +171,9 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
       } else if (item.image.source_name) caption.append(element("p", "", item.image.source_name));
     }
     if (item.status !== "found" || mismatched) {
-      caption.append(createImageSearchAssist(item, details, mismatched ? "mismatch" : "not_found"));
+      caption.append(createImageSearchAssist(item, details, searchControls, mismatched ? "mismatch" : "not_found"));
+    } else if (item.origin === "google_shopping") {
+      caption.append(searchControls);
     }
     figure.append(frame, caption); return figure;
   }

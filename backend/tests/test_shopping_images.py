@@ -112,7 +112,7 @@ def test_request_uses_fixed_safe_parameters_and_returns_sanitized_fields() -> No
     assert timeout == 3.5
     assert params == {
         "engine": "google_shopping",
-        "q": "아이보리 셔츠 상의",
+        "q": "아이보리 셔츠 의류",
         "gl": "kr",
         "hl": "ko",
         "device": "desktop",
@@ -177,7 +177,7 @@ def test_serpapi_thumbnail_is_preferred_and_non_https_urls_are_rejected() -> Non
         )
     )
     fallback_service = ShoppingImageService("private-key", http=fallback)
-    fallback_result = fallback_service.resolve("차콜 셔츠", "top")
+    fallback_result = fallback_service.resolve("아이보리 셔츠", "top")
     assert fallback_result.status == "found"
     assert fallback_result.url == "https://images.example/fallback.webp"
     assert fallback_result.source_url is None
@@ -224,6 +224,69 @@ def test_candidate_selection_is_deterministic_by_relevance_then_position() -> No
 
     assert result.status == "found"
     assert result.url == "https://images.example/relevant.webp"
+
+
+@pytest.mark.parametrize(
+    ("name", "slot", "title", "expected"),
+    [
+        ("블랙 와이드 셔츠", "top", "Black regular fit shirt", "found"),
+        ("흰색 셔츠", "top", "Men's white dress shirt", "found"),
+        ("블랙 와이드 셔츠", "top", "코튼 버튼다운", "found"),
+        ("블랙 와이드 셔츠", "top", "Black cotton T-shirt", "not_found"),
+        ("블랙 와이드 셔츠", "top", "코튼 셔츠 원피스 블랙", "not_found"),
+        ("블랙 와이드 셔츠", "top", "블랙 셔츠 전용 옷걸이", "not_found"),
+        ("블랙 와이드 셔츠", "top", "블랙 슬림핏 셔츠", "not_found"),
+        ("흰색 셔츠", "top", "Red linen shirt", "not_found"),
+        ("블랙 니트", "top", "Black wool pullover", "found"),
+        ("브라운 스니커즈", "shoes", "스웨이드 독일군 갈색", "found"),
+        ("브라운 스니커즈", "shoes", "캔버스화", "found"),
+        ("브라운 스니커즈", "shoes", "브라운 로퍼", "not_found"),
+        ("브라운 스니커즈", "shoes", "브라운 스니커즈 깔창", "not_found"),
+        ("화이트 하이탑 스니커즈", "shoes", "White high-top trainers", "found"),
+        ("화이트 하이탑 스니커즈", "shoes", "White low-top trainers", "not_found"),
+        ("브라운 스니커즈", "shoes", "Dunlop Jazz III Nylon Guitar Picks", "not_found"),
+    ],
+)
+def test_product_search_accepts_similar_garments_and_rejects_conflicts(
+    name: str,
+    slot: str,
+    title: str,
+    expected: str,
+) -> None:
+    http = RecordingHttp(lambda *_: shopping_response(title=title))
+
+    assert ShoppingImageService("test", http=http).resolve(name, slot).status == expected
+    assert [call[1]["q"] for call in http.calls] == [f"{name} 의류" if slot == "top" else name]
+
+
+@pytest.mark.parametrize(
+    ("name", "slot", "titles", "best"),
+    [
+        (
+            "화이트 하이탑 스니커즈",
+            "shoes",
+            ["검정 하이탑", "캔버스화", "흰색 하이컷 캔버스화"],
+            "흰색 하이컷 캔버스화",
+        ),
+        (
+            "블랙 와이드 셔츠",
+            "top",
+            ["와이드 카라 셔츠 블랙", "검정 루즈핏 남방"],
+            "검정 루즈핏 남방",
+        ),
+    ],
+)
+def test_prefers_color_and_shape_matches_over_category_only(
+    name: str,
+    slot: str,
+    titles: list[str],
+    best: str,
+) -> None:
+    results = [{"title": title, "thumbnail": "https://images.example/item"} for title in titles]
+    http = RecordingHttp(lambda *_: httpx.Response(200, json={"shopping_results": results}))
+
+    assert ShoppingImageService("test", http=http).resolve(name, slot).title == best
+    assert len(http.calls) == 1
 
 
 @pytest.mark.parametrize(
@@ -307,10 +370,10 @@ def test_cache_is_bounded_and_hits_refresh_lru_order() -> None:
     service.resolve("두 번째 셔츠", "top")
 
     assert [call[1]["q"] for call in http.calls] == [
-        "첫 번째 셔츠 상의",
-        "두 번째 셔츠 상의",
-        "세 번째 셔츠 상의",
-        "두 번째 셔츠 상의",
+        "첫 번째 셔츠 의류",
+        "두 번째 셔츠 의류",
+        "세 번째 셔츠 의류",
+        "두 번째 셔츠 의류",
     ]
 
 
@@ -323,7 +386,7 @@ def test_unicode_case_and_whitespace_normalization_share_a_cache_key() -> None:
 
     assert first == second
     assert len(http.calls) == 1
-    assert http.calls[0][1]["q"] == "navy 셔츠 상의"
+    assert http.calls[0][1]["q"] == "navy 셔츠 의류"
 
 
 def test_same_key_concurrent_requests_are_single_flight() -> None:
