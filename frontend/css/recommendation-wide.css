@@ -1,5 +1,9 @@
 /* The controller enables this layout on computers and tablets. All sizes below
    adapt those devices to their available space, including a split-screen window. */
+:root:has(#recommendation.cm-wide-recommendation:not([hidden])) {
+  background-color: var(--cm-cream);
+}
+
 body.cm-app #recommendation.cm-wide-recommendation .recommendation-container {
   display: block;
   width: min(calc(100% - 40px), 760px);
@@ -78,7 +82,6 @@ body.cm-app #recommendation.cm-wide-recommendation.cm-has-results .recommendatio
 }
 
 #recommendation.cm-wide-recommendation.cm-editing-request:not([data-look-view="detail"]) .recommendation-form {
-  max-width: 760px;
   margin: 12px 0 22px;
 }
 
@@ -199,18 +202,19 @@ body.cm-app #recommendation.cm-wide-recommendation.cm-has-results .recommendatio
   color: var(--cm-olive);
 }
 
-#recommendation.cm-wide-recommendation .look-group .look-card-header .look-interactions {
-  gap: 0;
-  max-width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
+#recommendation.cm-wide-recommendation .look-group-wardrobe .look-interactions {
+  margin-top: auto;
 }
 
-#recommendation.cm-wide-recommendation .look-group .look-interaction-button {
-  min-width: 0;
-  min-height: 34px;
-  padding: 4px 10px;
+#recommendation.cm-wide-recommendation .look-group-wardrobe .look-feedback-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+#recommendation.cm-wide-recommendation .look-group-wardrobe .look-interaction-button {
+  grid-column: auto;
+  min-height: 44px;
+  white-space: normal;
 }
 
 #recommendation.cm-wide-recommendation .look-interaction-status:empty {
@@ -376,7 +380,7 @@ body.cm-app #recommendation.cm-wide-recommendation.cm-has-results .recommendatio
 }
 
 @media (pointer: coarse) {
-  #recommendation.cm-wide-recommendation :is(.look-group .look-interaction-button, .look-detail-back, #recommendation-edit-request, .cm-search-external, .cm-search-copy) {
+  #recommendation.cm-wide-recommendation :is(.look-detail-back, #recommendation-edit-request, .cm-search-external, .cm-search-copy) {
     min-height: 44px;
   }
 }

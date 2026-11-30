@@ -57,19 +57,18 @@ export function lookItems(look) {
   return items;
 }
 
-function detailItem(item, resolved, wardrobe) {
+function detailItem(item, resolved) {
   const row = element("article", "look-detail-item");
   row.dataset.slot = item.slot;
   const body = element("div", "look-detail-item-body");
   body.append(element("span", "look-slot", SLOT_LABELS[item.slot]), element("h4", "look-detail-item-name", item.name));
   const source = resolved?.image;
   const matches = source && isPlausibleProductImage(item.name, source.title, item.slot);
-  const url = wardrobe ? safeWardrobeImageUrl(item.image_url, item.item_id) : matches && source.url;
   const notice = element("p", "look-detail-meta");
   notice.hidden = true;
-  if (url) {
+  if (matches) {
     const img = element("img", "look-detail-photo");
-    img.alt = wardrobe ? item.name : source.title;
+    img.alt = source.title;
     img.loading = "lazy";
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
@@ -78,34 +77,30 @@ function detailItem(item, resolved, wardrobe) {
       notice.textContent = "사진을 표시하지 못했어요.";
       notice.hidden = false;
     }, { once: true });
-    img.src = url;
+    img.src = source.url;
     row.append(img);
-  } else if (wardrobe || resolved) {
-    if (wardrobe) notice.textContent = "등록된 옷장 사진 없음";
-    else if (resolved.status.startsWith("provider_")) notice.textContent = IMAGE_STATUS_LABELS[resolved.status];
-    else notice.textContent = "참고 사진 없음";
+  } else if (resolved) {
+    notice.textContent = resolved.status.startsWith("provider_") ? IMAGE_STATUS_LABELS[resolved.status] : "참고 사진 없음";
     notice.hidden = false;
   }
   body.append(notice);
-  if (!wardrobe) {
-    const { colors, fits } = explicitNameDetails(item.name);
-    const attributes = [...colors, ...fits];
-    if (attributes.length) body.append(element("p", "look-detail-meta", attributes.join(" · ")));
-    if (matches) {
-      const credit = element("p", "look-detail-source");
-      if (source.title !== item.name) credit.append(element("span", "", source.title));
-      if (source.source_url) {
-        const link = element("a", "look-image-source", source.source_name || "상품 출처 보기");
-        link.href = source.source_url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.referrerPolicy = "no-referrer";
-        credit.append(link);
-      } else if (source.source_name) credit.append(element("span", "", source.source_name));
-      if (credit.childElementCount) body.append(credit);
-    }
-    body.append(createManualSearch(item));
+  const { colors, fits } = explicitNameDetails(item.name);
+  const attributes = [...colors, ...fits];
+  if (attributes.length) body.append(element("p", "look-detail-meta", attributes.join(" · ")));
+  if (matches) {
+    const credit = element("p", "look-detail-source");
+    if (source.title !== item.name) credit.append(element("span", "", source.title));
+    if (source.source_url) {
+      const link = element("a", "look-image-source", source.source_name || "상품 출처 보기");
+      link.href = source.source_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.referrerPolicy = "no-referrer";
+      credit.append(link);
+    } else if (source.source_name) credit.append(element("span", "", source.source_name));
+    if (credit.childElementCount) body.append(credit);
   }
+  body.append(createManualSearch(item));
   row.append(body);
   return row;
 }
@@ -123,7 +118,7 @@ export function createLookBrowser({ page, grid, interactions, imageRecord, showI
     openerTop = controls.get(look.look_id).toggle.getBoundingClientRect().top;
     onOpen();
     selected = look.look_id;
-    if (!fromWardrobe(look) && imageRecord(selected).phase === "idle") {
+    if (imageRecord(selected).phase === "idle") {
       void showImages(selected, false);
     } else {
       renderResults();
@@ -152,16 +147,17 @@ export function createLookBrowser({ page, grid, interactions, imageRecord, showI
     const header = element("div", "look-card-header"), number = element("h4", "look-number", "LOOK " + look.look_id);
     number.tabIndex = -1;
     header.append(number);
-    const available = look.status === "available";
-    if (available) header.append(interactions.mount(recommendationId, look, { feedback: false }));
     card.append(header, element("p", "look-style", look.style || "추천 가능한 조합이 없어요"));
-    if (!available) {
+    if (look.status !== "available") {
       card.append(element("p", "look-reason", look.reason));
       return card;
     }
     const preview = wardrobePreview(look, true);
-    if (preview) card.append(preview);
-    const open = button("look-detail-open", fromWardrobe(look) ? "코디 상세 보기" : "사진·상품 보기", () => openLook(look));
+    if (preview) {
+      card.append(preview, lookItems(look), interactions.mount(recommendationId, look));
+      return card;
+    }
+    const open = button("look-detail-open", "사진·상품 보기", () => openLook(look));
     open.dataset.lookId = String(look.look_id);
     open.setAttribute("aria-label", "LOOK " + look.look_id + " " + open.textContent);
     card.append(lookItems(look), open);
@@ -187,24 +183,21 @@ export function createLookBrowser({ page, grid, interactions, imageRecord, showI
     header.append(element("span", "look-number", "LOOK " + look.look_id), element("span", "look-role", LOOK_ROLE_LABELS[look.role]),
       element("h3", "look-detail-title", look.style));
     article.append(back, header, element("p", "look-reason", look.reason));
-    const wardrobe = fromWardrobe(look);
     const record = imageRecord(look.look_id);
-    if (!wardrobe) {
-      const status = element("p", "look-detail-status");
-      status.setAttribute("role", "status");
-      status.textContent = record.error || (record.phase === "loading" ? "참고용 상품 사진을 찾고 있어요." : "");
-      if (record.data?.items.some(item => item.status === "found")) {
-        article.append(element("p", "look-detail-meta", "참고용 상품 사진은 추천 의류와 색상·핏이 다를 수 있어요."));
-      }
-      if (status.textContent) article.append(status);
-      if (record.phase === "error") {
-        const retry = button("look-detail-retry", "이미지 다시 확인", () => { void showImages(look.look_id, true); });
-        controls.set(look.look_id, { toggle: retry });
-        article.append(retry);
-      }
+    const status = element("p", "look-detail-status");
+    status.setAttribute("role", "status");
+    status.textContent = record.error || (record.phase === "loading" ? "참고용 상품 사진을 찾고 있어요." : "");
+    if (record.data?.items.some(item => item.status === "found")) {
+      article.append(element("p", "look-detail-meta", "참고용 상품 사진은 추천 의류와 색상·핏이 다를 수 있어요."));
+    }
+    if (status.textContent) article.append(status);
+    if (record.phase === "error") {
+      const retry = button("look-detail-retry", "이미지 다시 확인", () => { void showImages(look.look_id, true); });
+      controls.set(look.look_id, { toggle: retry });
+      article.append(retry);
     }
     const rows = element("div", "look-detail-items");
-    look.items.forEach((item, index) => rows.append(detailItem(item, record.data?.items[index], wardrobe)));
+    look.items.forEach((item, index) => rows.append(detailItem(item, record.data?.items[index])));
     article.append(rows, interactions.mount(recommendationId, look));
     return article;
   }
@@ -221,10 +214,15 @@ export function createLookBrowser({ page, grid, interactions, imageRecord, showI
       grid.replaceChildren(detail(look));
       if (previous) grid.querySelector(".look-detail-back").focus({ preventScroll: true });
     } else {
-      const previousLook = grid.contains(focused) ? focused.closest("[data-look-id]")?.dataset.lookId : null;
+      const previousCard = grid.contains(focused) ? focused.closest(".look-card") : null;
       grid.replaceChildren(group("새로운 스타일", "look-group-new", result.looks.filter(item => !fromWardrobe(item))),
         group("내 옷으로 만든 코디", "look-group-wardrobe", result.looks.filter(fromWardrobe)));
-      if (previousLook) controls.get(Number(previousLook))?.toggle.focus({ preventScroll: true });
+      if (previousCard) {
+        const card = grid.querySelector(`.look-card[data-look-id="${previousCard.dataset.lookId}"]`);
+        const action = focused.dataset.action;
+        const target = action && card?.querySelector(`[data-action="${action}"]:enabled`);
+        (target || card?.querySelector(".look-detail-open:enabled") || card?.querySelector(".look-number"))?.focus({ preventScroll: true });
+      }
     }
   }
   return { reset, render };
