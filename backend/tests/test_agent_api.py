@@ -129,24 +129,27 @@ def test_agent_recommendation_uses_authenticated_context_and_wardrobe(client):
     assert body["looks"][4]["items"] == []
 
 
-def test_agent_continues_with_wardrobe_when_weather_place_is_missing(client):
+@pytest.mark.parametrize("endpoint", ["clarify", "recommend"])
+def test_explicit_weather_requires_destination_at_both_endpoints(client, endpoint):
     account = _signup_and_login(client)
     headers = {"X-CSRF-Token": str(account["csrf"])}
 
     response = client.post(
-        "/api/v1/agent/recommend",
+        f"/api/v1/agent/{endpoint}",
         headers=headers,
         json={
-            "message": "내일 날씨에 맞는 코디를 추천해줘",
-            "date": "2026-11-04",
-            "time": "08:30",
+            "message": "선택한 장소와 날짜, 시간의 날씨를 고려해서 코디 추천해줘.",
+            "date": "2026-12-01",
+            "time": "13:00",
+            "include_weather": True,
         },
     )
 
-    assert response.status_code == 200
-    assert response.json()["called_tools"] == ["get_user_context", "get_wardrobe"]
-    assert "weather_notice" not in response.json()
-    assert len(response.json()["looks"]) == 5
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "missing_weather_fields"
+    assert detail["fields"] == ["place"]
+    assert "장소" in detail["message"] and "날짜" not in detail["message"]
 
 
 def test_agent_requires_login_and_csrf(client):

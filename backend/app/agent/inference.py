@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from itertools import islice, product
 from typing import Any, Protocol
 
+from app.agent.clarification import mentioned_schedule
 from app.agent.contracts import (
     AgentDraft,
     AgentPlan,
@@ -15,21 +16,9 @@ from app.agent.contracts import (
     ToolName,
     normalize_wardrobe_slot,
 )
+from app.agent.weather_input import weather_arguments
 
 DATE_PATTERN = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-TIME_PATTERN = re.compile(r"\b\d{2}:\d{2}\b")
-WEATHER_OPT_OUT = re.compile(
-    r"""
-    (?:날씨|기온)(?:는|은|를|을|도|와는?|에)?\s*(?:다시\s*)?
-    (?:
-        (?:조회|확인|고려|반영|참고|검색)(?:을|를)?\s*(?:하지\s*(?:마|말|않)|안\s*(?:해|하))
-      | (?:조회|확인|고려|반영|참고|검색)?\s*(?:없이|상관\s*없)
-      | (?:빼|제외|무시)(?!\s*(?:하?지\s*(?:마|말|않)|안\s*해))
-      | 안\s*(?:봐|보고|볼|찾아)|보지\s*(?:마|말|않)
-    )
-    """,
-    re.VERBOSE,
-)
 WARDROBE_ONLY_KEYWORDS = ("내 옷만", "옷장에서만", "보유한 옷만", "가지고 있는 옷만")
 
 
@@ -72,27 +61,20 @@ class RuleBasedToolPlanner:
     def plan(self, request: AgentRecommendationRequest) -> AgentPlan:
         message = request.message.lower()
         date_value = request.date or self._extract(DATE_PATTERN, request.message)
-        time_value = request.time or self._extract(TIME_PATTERN, request.message)
         # 통합 5 LOOK의 4~5번 슬롯에는 옷장 정보가 반드시 필요하다.
         calls = [ToolCall(name="get_user_context"), ToolCall(name="get_wardrobe")]
 
         if self._contains(message, self.calendar_keywords):
             calls.append(ToolCall(name="get_calendar_events", arguments={"date": date_value}))
-        if (
-            request.include_weather is not False
-            and request.place and date_value and time_value
-            and not WEATHER_OPT_OUT.search(message)
-        ):
-            calls.append(
-                ToolCall(
-                    name="get_weather",
-                    arguments={
-                        "place": request.place,
-                        "date": date_value,
-                        "time": time_value,
-                    },
-                )
-            )
+        place, date, time = mentioned_schedule(request.message)
+        weather = weather_arguments(
+            request,
+            place=request.place or place,
+            date=request.date or date,
+            time=request.time or time,
+        )
+        if weather is not None:
+            calls.append(ToolCall(name="get_weather", arguments=weather))
         return AgentPlan(calls=calls)
 
     @staticmethod

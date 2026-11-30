@@ -2,6 +2,7 @@
  * All API decisions are authenticated by the backend. Never persists conversation text.
  * Keeps the original recommendation form listener and API behavior intact.
  */
+import { showMissingWeather, syncWeatherFields } from './recommendation-weather.js';
 import { normalize24Hour } from './clomori-v2.js';
 
 const API_ROOT = '/api/v1';
@@ -59,9 +60,10 @@ async function apiRequest(path, options = {}, signal) {
   let payload = null;
   try { payload = await response.json(); } catch { /* empty error responses */ }
   if (!response.ok) {
-    const message = typeof payload?.detail === 'string' ? payload.detail : null;
+    const message = typeof payload?.detail === 'string' ? payload.detail : payload?.detail?.message;
     const error = new Error(explainError(message, response.status));
     error.status = response.status;
+    error.detail = payload?.detail;
     throw error;
   }
   return payload;
@@ -215,7 +217,8 @@ export function mountClarificationUI() {
     panel.replaceChildren();
     setMessage('');
     // The next *synchronous* submit belongs to recommendation.js, not this preflight.
-    if (!form.reportValidity()) return;
+    syncWeatherFields(form);
+    if (showMissingWeather(form) || !form.reportValidity()) return;
     bypassNext = true;
     try {
       // Dispatch synchronously to the already installed recommendation.js listener.
@@ -263,6 +266,10 @@ export function mountClarificationUI() {
       }
     } catch (error) {
       if (run !== epoch || error?.name === 'AbortError') return;
+      if (error.status === 422 && error.detail && showMissingWeather(form, error.detail)) {
+        reset();
+        return;
+      }
       setMessage(error instanceof Error ? error.message : '질문 확인에 실패했어요.', true);
     } finally {
       if (run === epoch) { busy = false; controller = null; }
@@ -282,6 +289,7 @@ export function mountClarificationUI() {
       setMessage('어떤 코디가 필요한지 입력해 주세요.', true);
       return;
     }
+    if (showMissingWeather(form)) { reset(); return; }
     if (question && original && sameRequest(original, payload)) {
       renderQuestion();
       setMessage('추가 질문에 답하거나 ‘그냥 추천받기’를 선택해 주세요.');

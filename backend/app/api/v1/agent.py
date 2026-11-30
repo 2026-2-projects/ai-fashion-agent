@@ -41,6 +41,7 @@ from app.agent.tool_registry import (
     ToolRuntime,
     default_tool_registry,
 )
+from app.agent.weather_input import MissingWeatherFields
 from app.api.v1.auth import get_current_user, require_csrf
 from app.core.database import get_db
 from app.services.errors import (
@@ -225,6 +226,8 @@ def _recommend_and_save(
         raise HTTPException(status_code=502, detail=str(exc)) from None
     except InferenceInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    except MissingWeatherFields as exc:
+        raise HTTPException(status_code=422, detail=exc.detail()) from exc
     except ToolArgumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except AgentRoutingError as exc:
@@ -290,5 +293,7 @@ def clarify_before_recommendation(
     # ``user`` forces current-session validation; no chat text or answers are persisted.
     try:
         return policy.inspect(payload)
+    except MissingWeatherFields as exc:
+        raise HTTPException(status_code=422, detail=exc.detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -1,3 +1,4 @@
+import { showMissingWeather, syncWeatherFields } from "./recommendation-weather.js";
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
 import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js";
@@ -54,6 +55,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   function fillForm(data) {
     for (const [key, id] of Object.entries(fields)) $(id).value = data?.[key] ?? "";
     includeWeather.checked = data?.include_weather !== false;
+    syncWeatherFields(form);
   }
   function persist() {
     if (ready && ownerId !== null && memory?.ownerId === ownerId && getCurrentUser()?.id === ownerId) {
@@ -385,7 +387,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
 
   async function generate(event) {
     event.preventDefault();
-    if (locked() || ownerId === null) return;
+    if (locked() || ownerId === null || showMissingWeather(form)) return;
     let payload;
     const draft = readForm();
     try { payload = buildRecommendationRequest(draft); }
@@ -401,7 +403,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     refreshControls();
     const controller = new AbortController();
     pendingRecommendation = controller;
-    let generated = false;
+    let generated = false, missingWeather = null;
     try {
       if (!await verifyOwner(ticket, expectedId)) return;
       const result = validateRecommendation(await authenticatedRequest("/agent/recommend", {
@@ -416,7 +418,9 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     } catch (error) {
       if (!requestIsCurrent(ticket, expectedId)) return;
       if (error.status === 401) { expire(); return; }
-      if (unverified?.kind === "recommend" && unverified.ownerId === expectedId) {
+      if (error.status === 422 && error.detail?.code === "missing_weather_fields") {
+        missingWeather = error.detail;
+      } else if (unverified?.kind === "recommend" && unverified.ownerId === expectedId) {
         ready = false;
         message("추천 결과는 받았지만 로그인 상태를 다시 확인하지 못했어요. ‘다시 확인’을 누르면 받은 결과를 이어서 확인할 수 있어요.", "info");
       } else {
@@ -428,6 +432,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       if (live(ticket)) {
         busy = false; operation = "";
         renderResults(); refreshControls();
+        if (missingWeather) showMissingWeather(form, missingWeather);
         if (generated) $("recommendation-results-heading").focus({ preventScroll: false });
       }
     }
@@ -483,7 +488,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   }
 
   form.addEventListener("submit", (event) => { void generate(event); });
-  form.addEventListener("input", rememberDraft);
+  form.addEventListener("input", () => { syncWeatherFields(form); rememberDraft(); });
   $("recommendation-retry").addEventListener("click", () => {
     if (!busy && !isBlocked()) void open();
   });

@@ -24,6 +24,7 @@ from app.agent.tool_registry import (
     WeatherArguments,
     default_tool_registry,
 )
+from app.agent.weather_input import MissingWeatherFields
 
 
 def test_mock_router_calls_only_requested_tools():
@@ -64,6 +65,8 @@ def test_five_look_request_always_fetches_wardrobe_even_without_keyword():
     ("날씨는 빼지 말고 추천", None, True),
     ("날씨를 제외하지 말고 추천", None, True),
     ("날씨는 제외하고 추천", None, False),
+    ("예보를 확인하지 말고 추천", True, False),
+    ("날씨에 맞추지 말고 추천", True, False),
 ])
 def test_destination_weather_with_complete_schedule(message, include_weather, expect_weather):
     request = AgentRecommendationRequest(
@@ -75,13 +78,37 @@ def test_destination_weather_with_complete_schedule(message, include_weather, ex
 
 
 @pytest.mark.parametrize("missing", ["place", "date", "time"])
-def test_incomplete_schedule_skips_weather(missing):
+def test_incomplete_schedule_skips_automatic_weather_but_blocks_explicit_weather(missing):
     fields = {"place": "전주대학교", "date": "2026-12-01", "time": "13:00"}
     del fields[missing]
-    request = AgentRecommendationRequest(message="날씨 고려해서 추천", **fields)
+    request = AgentRecommendationRequest(message="코디 추천해줘", include_weather=True, **fields)
     assert [call.name for call in MockInferenceEngine().plan(request).calls] == [
         "get_user_context", "get_wardrobe",
     ]
+
+    explicit = request.model_copy(update={"message": "날씨를 고려해서 추천해줘"})
+    with pytest.raises(MissingWeatherFields) as exc:
+        MockInferenceEngine().plan(explicit)
+    assert exc.value.fields == [missing]
+
+
+@pytest.mark.parametrize("request_text", [
+    "날씨가 추워서 실내에서 볼 영화를 정했어. 코디 추천해줘",
+    "날씨를 고려하지 말고 추천해줘",
+    "날씨가 흐린 사진에 어울리는 옷",
+])
+def test_weather_mentions_or_opt_out_do_not_require_a_schedule(request_text):
+    request = AgentRecommendationRequest(message=request_text)
+    assert "get_weather" not in [call.name for call in MockInferenceEngine().plan(request).calls]
+
+
+def test_direct_weather_request_uses_unambiguous_schedule_in_prose():
+    request = AgentRecommendationRequest(
+        message="2026-12-01 서울에서 오후 1시에 만날 때 날씨에 맞는 옷을 추천해줘"
+    )
+    calls = MockInferenceEngine().plan(request).calls
+    weather = next(call for call in calls if call.name == "get_weather")
+    assert weather.arguments == {"place": "서울", "date": "2026-12-01", "time": "13:00"}
 
 
 def test_mock_router_respects_explicit_weather_no_call_request():

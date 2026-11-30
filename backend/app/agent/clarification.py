@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.agent.contracts import AgentRecommendationRequest
+from app.agent.weather_input import weather_arguments
 
 QuestionId = Literal[
     "destination", "occasion", "place_conflict", "date_conflict", "time_conflict",
@@ -175,6 +176,15 @@ def _message_time(text: str) -> str | None:
     return None
 
 
+def mentioned_schedule(
+    message: str, today: date | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    places = _message_locations(message)
+    mentioned_place = places[0] if len(places) == 1 else None
+    today = today or datetime.now(ZoneInfo("Asia/Seoul")).date()
+    return mentioned_place, _message_date(message, today), _message_time(message)
+
+
 def _has_occasion(message: str) -> bool:
     return any(item in message for item in _KNOWN_OCCASIONS)
 
@@ -209,10 +219,9 @@ class RuleBasedClarificationPolicy:
     def inspect(self, request: ClarificationRequest) -> ClarificationResponse:
         base_message = request.message
         answers = {a.question_id: a.answer for a in request.answers}
-        locations = _message_locations(base_message)
-        mentioned_place = locations[0] if len(locations) == 1 else None
-        mentioned_date = _message_date(base_message, self._today())
-        mentioned_time = _message_time(base_message)
+        mentioned_place, mentioned_date, mentioned_time = mentioned_schedule(
+            base_message, self._today()
+        )
         place, chosen_date, chosen_time = request.place, request.date, request.time
         notes: list[str] = []
 
@@ -275,8 +284,9 @@ class RuleBasedClarificationPolicy:
             _has_occasion(base_message) or "occasion" in answers
         )
 
-        # Ambiguity after exhausting the budget is resolved conservatively;
-        # missing time/date alone NEVER forces a question.
+        # Explicit weather requests require a usable schedule even when optional
+        # follow-up questions were skipped. Natural text and confirmed answers count.
+        weather_arguments(request, place=place, date=chosen_date, time=chosen_time)
         can_ask = not request.skip and len(request.answers) < _MAX_QUESTIONS
         resolved_message = _append_notes(base_message, notes)
         if can_ask and needs_place and "destination" not in answers:

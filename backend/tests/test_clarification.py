@@ -13,6 +13,7 @@ from app.agent.clarification import (
     ClarificationRequest,
     RuleBasedClarificationPolicy,
 )
+from app.agent.weather_input import MissingWeatherFields
 
 
 @pytest.fixture
@@ -93,10 +94,10 @@ def test_invalid_conflict_choice_cannot_override_form(rules):
 
 
 def test_date_conflict_has_two_choices(rules):
-    first = rules.inspect(req("내일 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25"))
+    first = rules.inspect(req("내일 오후 1시 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25"))
     assert first.question_id == "date_conflict"
     assert "입력창: 2026-11-25" in first.suggestions
-    selected = rules.inspect(req("내일 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25", answers=[reply("date_conflict", "요청 문장: 2026-11-23")]))
+    selected = rules.inspect(req("내일 오후 1시 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25", answers=[reply("date_conflict", "요청 문장: 2026-11-23")]))
     assert selected.decision == "ready"
     assert selected.resolved_request.date == "2026-11-23"
     assert "날짜: 2026-11-23" in selected.resolved_request.message
@@ -149,7 +150,7 @@ def test_formal_occasion_one_question(rules):
 
 
 def test_multiple_questions_bounded(rules):
-    prompt = "중요한 행사로 해외 여행 가는데 날씨도 봐줘"
+    prompt = "중요한 행사로 해외 여행 가는데 입을 옷을 골라줘"
     first = rules.inspect(req(prompt))
     assert first.question_id == "destination"
     second = rules.inspect(req(prompt, answers=[reply("destination", "도쿄")]))
@@ -180,11 +181,14 @@ def test_skip_keeps_explicit_form_and_goes_ready(rules):
 
 
 @pytest.mark.parametrize("skip", [True, False])
-def test_missing_weather_place_continues_with_original_request(rules, skip):
-    prompt = "날씨 고려해서 코디 추천해줘"
-    result = rules.inspect(req(prompt, skip=skip))
-    assert result.decision == "ready" and result.resolved_request.place is None
-    assert result.resolved_request.message == prompt
+def test_explicit_weather_requires_only_missing_fields_even_when_skipping(rules, skip):
+    prompt = "내일 날씨 고려해서 코디 추천해줘"
+    with pytest.raises(MissingWeatherFields) as exc:
+        rules.inspect(req(prompt, skip=skip))
+    assert exc.value.fields == ["place", "time"]
+    allowed = rules.inspect(req(prompt, skip=skip, include_weather=False))
+    assert allowed.decision == "ready"
+    assert allowed.resolved_request.include_weather is False
 
 
 def test_clarification_preserves_weather_choice_after_followup(rules):

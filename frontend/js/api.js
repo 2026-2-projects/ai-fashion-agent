@@ -1,10 +1,11 @@
 const API_PREFIX = "/api/v1";
 
 export class ApiError extends Error {
-  constructor(message, status = 0) {
+  constructor(message, status = 0, detail) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -101,7 +102,7 @@ export async function apiRequest(path, options = {}) {
     }
 
     if (!response.ok) {
-      throw new ApiError(errorMessage(payload, response.status), response.status);
+      throw new ApiError(errorMessage(payload, response.status), response.status, payload?.detail);
     }
     return payload;
   } catch (error) {
