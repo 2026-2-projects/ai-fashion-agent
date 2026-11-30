@@ -244,7 +244,7 @@ def test_invalid_tool_arguments_fail_before_model_call():
     engine = engine_for(lambda _: pytest.fail("Tool validation must run before inference"))
     with pytest.raises(ToolArgumentError):
         AgentService(engine, default_tool_registry()).recommend(
-            AgentRecommendationRequest(message="날씨 코디"),
+            AgentRecommendationRequest(message="일정 코디"),
             ToolRuntime(db=None, user_id=1),
         )
 

@@ -95,7 +95,6 @@ _CITY_PATTERN = re.compile(
     + r")(?:시|도)?(?=$|[\s,.!?~]|에서|으로|로|에|을|를|까지|부터|쪽)",
 )
 _TRAVEL_WORDS = ("여행", "출장", "관광", "캠핑", "나들이", "놀러", "바다 보러")
-_WEATHER_WORDS = ("날씨", "기온", "비 올", "눈 올", "더위", "추위", "바람")
 _FORMAL_WORDS = ("격식", "포멀", "정장", "중요한 자리", "중요한 모임", "중요한 행사", "공식 행사", "행사에")
 _KNOWN_OCCASIONS = (
     "결혼식", "면접", "장례식", "돌잔치", "졸업식", "입학식", "소개팅",
@@ -217,6 +216,12 @@ class RuleBasedClarificationPolicy:
         place, chosen_date, chosen_time = request.place, request.date, request.time
         notes: list[str] = []
 
+        def resolved(message: str) -> AgentRecommendationRequest:
+            return AgentRecommendationRequest(
+                message=message, place=place, date=chosen_date, time=chosen_time,
+                include_weather=request.include_weather,
+            )
+
         # An explicit place/date/time field is used if the natural text is
         # silent. If the two disagree, ask for a choice (do not overwrite one).
         conflict_items: list[tuple[QuestionId, str, str, str]] = []
@@ -235,9 +240,7 @@ class RuleBasedClarificationPolicy:
             suggestions = [f"입력창: {form_value}", f"요청 문장: {text_value}"]
             selected = answers.get(qid)
             if selected is None and not request.skip and len(request.answers) < _MAX_QUESTIONS:
-                provisional = AgentRecommendationRequest(
-                    message=base_message, place=place, date=chosen_date, time=chosen_time,
-                )
+                provisional = resolved(base_message)
                 return _ask(qid, f"{label} 정보가 서로 달라요. 어느 쪽을 사용할까요?", suggestions, provisional)
             if selected is not None and selected not in suggestions:
                 raise ValueError(f"{label}는 표시된 두 옵션 중 하나를 선택해 주세요.")
@@ -267,12 +270,7 @@ class RuleBasedClarificationPolicy:
         if "occasion" in answers:
             notes.append("행사 종류: " + answers["occasion"])
 
-        needs_place = (
-            any(word in base_message for word in _TRAVEL_WORDS + _WEATHER_WORDS)
-            and not place
-            and "날씨 조회하지 마" not in base_message
-            and "날씨는 조회하지 마" not in base_message
-        )
+        needs_place = not place and any(word in base_message for word in _TRAVEL_WORDS)
         needs_occasion = any(word in base_message for word in _FORMAL_WORDS) and not (
             _has_occasion(base_message) or "occasion" in answers
         )
@@ -283,26 +281,15 @@ class RuleBasedClarificationPolicy:
         resolved_message = _append_notes(base_message, notes)
         if can_ask and needs_place and "destination" not in answers:
             return _ask(
-                "destination", "여행지나 날씨를 확인할 지역을 알려주시겠어요?",
+                "destination", "여행이나 활동을 계획한 지역을 알려주시겠어요?",
                 ["서울", "전주", "부산", "강릉"],
-                AgentRecommendationRequest(message=resolved_message, place=place, date=chosen_date, time=chosen_time),
+                resolved(resolved_message),
             )
         if can_ask and needs_occasion and "occasion" not in answers:
             return _ask(
                 "occasion", "격식의 정도를 맞출 수 있도록 어떤 자리인지 알려주세요.",
                 ["결혼식", "면접", "회사 행사", "가족 모임"],
-                AgentRecommendationRequest(message=resolved_message, place=place, date=chosen_date, time=chosen_time),
+                resolved(resolved_message),
             )
 
-        if needs_place and any(w in base_message for w in _WEATHER_WORDS):
-            # MockInferenceEngine otherwise schedules get_weather with
-            # place=None. This suffix instructs its explicit opt-out handling.
-            resolved_message = _append_notes(
-                resolved_message, ["장소가 없어 날씨 조회하지 마. 기본 취향으로 추천해줘."]
-            )
-        return ClarificationResponse(
-            decision="ready",
-            resolved_request=AgentRecommendationRequest(
-                message=resolved_message, place=place, date=chosen_date, time=chosen_time,
-            ),
-        )
+        return ClarificationResponse(decision="ready", resolved_request=resolved(resolved_message))

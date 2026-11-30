@@ -18,6 +18,18 @@ from app.agent.contracts import (
 
 DATE_PATTERN = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 TIME_PATTERN = re.compile(r"\b\d{2}:\d{2}\b")
+WEATHER_OPT_OUT = re.compile(
+    r"""
+    (?:날씨|기온)(?:는|은|를|을|도|와는?|에)?\s*(?:다시\s*)?
+    (?:
+        (?:조회|확인|고려|반영|참고|검색)(?:을|를)?\s*(?:하지\s*(?:마|말|않)|안\s*(?:해|하))
+      | (?:조회|확인|고려|반영|참고|검색)?\s*(?:없이|상관\s*없)
+      | (?:빼|제외|무시)(?!\s*(?:하?지\s*(?:마|말|않)|안\s*해))
+      | 안\s*(?:봐|보고|볼|찾아)|보지\s*(?:마|말|않)
+    )
+    """,
+    re.VERBOSE,
+)
 WARDROBE_ONLY_KEYWORDS = ("내 옷만", "옷장에서만", "보유한 옷만", "가지고 있는 옷만")
 
 
@@ -55,13 +67,6 @@ class InferenceEngine(Protocol):
 class RuleBasedToolPlanner:
     """Mock과 Qwen이 함께 사용하는 기존 Tool 선택 규칙."""
 
-    weather_keywords = ("날씨", "기온", "비", "눈", "더위", "추위", "바람")
-    weather_skip_keywords = (
-        "날씨 조회하지 마",
-        "날씨 다시 조회하지 말고",
-        "날씨는 조회하지 마",
-        "날씨 확인하지 마",
-    )
     calendar_keywords = ("일정", "캘린더", "calendar")
 
     def plan(self, request: AgentRecommendationRequest) -> AgentPlan:
@@ -73,8 +78,10 @@ class RuleBasedToolPlanner:
 
         if self._contains(message, self.calendar_keywords):
             calls.append(ToolCall(name="get_calendar_events", arguments={"date": date_value}))
-        if self._contains(message, self.weather_keywords) and not self._contains(
-            message, self.weather_skip_keywords
+        if (
+            request.include_weather is not False
+            and request.place and date_value and time_value
+            and not WEATHER_OPT_OUT.search(message)
         ):
             calls.append(
                 ToolCall(

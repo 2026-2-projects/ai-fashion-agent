@@ -45,6 +45,7 @@ export function buildRecommendationRequest(raw = {}) {
   const message = typeof raw.message === "string" ? raw.message.trim() : "";
   if (!message || Array.from(message).length > 1000) inputError("message", "추천 요청을 1~1000자로 입력해 주세요.");
   const result = { message };
+  if (typeof raw.include_weather === "boolean") result.include_weather = raw.include_weather;
   for (const field of ["place", "date", "time"]) {
     const value = raw[field];
     if (value === undefined || value === null || value === "") continue;
@@ -108,6 +109,7 @@ export function validateLook(look, index) {
 
 export function validateRecommendation(data) {
   if (!object(data) || data.type !== "fashion_recommendation" || data.action !== "generate_five_looks"
+      || (data.weather_notice !== undefined && !nullableText(data.weather_notice))
       || !text(data.context_summary) || typeof data.recommendation_id !== "string" || !UUID.test(data.recommendation_id)
       || !Array.isArray(data.looks) || data.looks.length !== 5 || !Array.isArray(data.called_tools)
       || data.called_tools.length > 4 || data.called_tools.some(name => !known(TOOL_LABELS, name))

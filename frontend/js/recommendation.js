@@ -13,6 +13,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   const $ = (id) => document.getElementById(id);
   const fields = { message: "recommendation-prompt", place: "recommendation-place", date: "recommendation-date", time: "recommendation-time" };
   const form = $("recommendation-form");
+  const includeWeather = $("recommendation-include-weather");
   let epoch = 0, active = false, ownerId = null, busy = false, ready = false, operation = "";
   // CLOMORI_RECOMMENDATION_FIXES_V3
   // Session-only, account-scoped snapshot: validated before a reload restores it.
@@ -46,10 +47,13 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     return node;
   }
   function readForm() {
-    return Object.fromEntries(Object.entries(fields).map(([key, id]) => [key, $(id).value]));
+    const draft = Object.fromEntries(Object.entries(fields).map(([key, id]) => [key, $(id).value]));
+    draft.include_weather = includeWeather.checked;
+    return draft;
   }
   function fillForm(data) {
     for (const [key, id] of Object.entries(fields)) $(id).value = data?.[key] ?? "";
+    includeWeather.checked = data?.include_weather !== false;
   }
   function persist() {
     if (ready && ownerId !== null && memory?.ownerId === ownerId && getCurrentUser()?.id === ownerId) {
@@ -240,6 +244,9 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     const result = memory.result;
     $("recommendation-results").hidden = false;
     $("recommendation-summary").textContent = result.context_summary;
+    const weatherNotice = $("recommendation-weather-notice");
+    weatherNotice.textContent = result.weather_notice || "";
+    weatherNotice.hidden = !result.weather_notice;
     $("recommendation-response").textContent = "조회한 정보: " + result.called_tools.map(name => TOOL_LABELS[name]).join(" · ");
     $("recommendation-response").hidden = false;
     for (const look of result.looks) {
@@ -354,7 +361,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       ownerId = user.id;
       if (memory?.ownerId !== user.id) memory = { ownerId, draft: null, result: null, images: new Map() };
       // Rehydrate only AFTER /auth/me has independently verified the logged-in account.
-      if (!memory.result) memory = loadRecommendationSnapshot(user.id) || memory;
+      if (!memory.result && !memory.draft) memory = loadRecommendationSnapshot(user.id) || memory;
       if (unverified?.ownerId !== user.id) unverified = null;
       const recovered = acceptUnverified();
       fillForm(memory.draft);
@@ -485,7 +492,8 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       if (locked()) return;
       $("recommendation-prompt").value = button.dataset.prompt || "";
       if (button.dataset.context) $("recommendation-options").open = true;
-      rememberDraft();
+      if (button.dataset.context === "weather") includeWeather.checked = true;
+      $("recommendation-prompt").dispatchEvent(new Event("input", { bubbles: true }));
       $("recommendation-prompt").focus();
     });
   }

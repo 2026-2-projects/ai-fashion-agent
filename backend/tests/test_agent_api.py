@@ -129,7 +129,7 @@ def test_agent_recommendation_uses_authenticated_context_and_wardrobe(client):
     assert body["looks"][4]["items"] == []
 
 
-def test_agent_rejects_missing_tool_arguments_before_execution(client):
+def test_agent_continues_with_wardrobe_when_weather_place_is_missing(client):
     account = _signup_and_login(client)
     headers = {"X-CSRF-Token": str(account["csrf"])}
 
@@ -143,8 +143,10 @@ def test_agent_rejects_missing_tool_arguments_before_execution(client):
         },
     )
 
-    assert response.status_code == 422
-    assert "get_weather" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["called_tools"] == ["get_user_context", "get_wardrobe"]
+    assert "weather_notice" not in response.json()
+    assert len(response.json()["looks"]) == 5
 
 
 def test_agent_requires_login_and_csrf(client):

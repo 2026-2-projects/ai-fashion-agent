@@ -10,7 +10,7 @@ const CHOICE_ONLY_QUESTIONS = new Set(['place_conflict', 'date_conflict', 'time_
 
 function sameRequest(a, b) {
   if (!a || !b) return false;
-  return ['message', 'place', 'date', 'time'].every(key => (a[key] || null) === (b[key] || null));
+  return ['message', 'place', 'date', 'time', 'include_weather'].every(key => a[key] === b[key]);
 }
 
 function element(tag, className, text) {
@@ -33,6 +33,7 @@ function readForm(form, { normalizeTime = true } = {}) {
     fields: { messageField, place, date, time },
     payload: {
       message: messageField?.value.trim() || '',
+      include_weather: form.elements.namedItem('include_weather').checked,
       place: place?.value.trim() || null,
       date: date?.value || null,
       time: time?.value || null,
@@ -297,6 +298,7 @@ export function mountClarificationUI() {
   // This also aborts a request in flight rather than applying a stale reply.
   const relevantIds = new Set([
     'recommendation-message', 'recommendation-place', 'recommendation-date', 'recommendation-time',
+    'recommendation-include-weather',
   ]);
   function invalidateOnEdit(event) {
     if (!original) return;

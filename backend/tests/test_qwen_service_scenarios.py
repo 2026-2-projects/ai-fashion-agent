@@ -1,6 +1,8 @@
 """Exercise the service's tool → FR prompt → validated result path with synthetic data."""
 
 import json
+from threading import Event
+from time import monotonic
 from typing import cast
 
 import httpx
@@ -8,12 +10,14 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.agent import tool_registry
+from app.agent.cancellation import ClientDisconnected, RecommendationScope
 from app.agent.contracts import AgentRecommendationRequest
 from app.agent.errors import InferenceResponseError
 from app.agent.qwen import QwenInferenceEngine
 from app.agent.service import AgentResultError, AgentService
 from app.agent.settings import QwenSettings
 from app.agent.tool_registry import ToolRuntime, default_tool_registry
+from app.services.errors import AmbiguousPlaceError, ExternalServiceError, WeatherInputError
 
 ROLES = (
     "preference_best",
@@ -73,14 +77,14 @@ def _available(look_id):
     }
 
 
-def _recommend(monkeypatch, request, wardrobe, looks):
+def _recommend(monkeypatch, request, wardrobe, looks, *, weather_lookup=None):
     monkeypatch.setattr(
         tool_registry,
         "get_user_context",
         lambda db, user_id: {"preference": PREFERENCE, "feedback_summary": FEEDBACK},
     )
     monkeypatch.setattr(tool_registry, "get_wardrobe", lambda db, user_id: wardrobe)
-    monkeypatch.setattr(tool_registry, "get_weather", lambda place, date, time: WEATHER)
+    monkeypatch.setattr(tool_registry, "get_weather", weather_lookup or (lambda *args: WEATHER))
     monkeypatch.setattr(tool_registry, "get_calendar_events", lambda db, user_id, date: [EVENT])
 
     sent = []
@@ -111,7 +115,7 @@ def _recommend(monkeypatch, request, wardrobe, looks):
 
 def test_wardrobe_only_schedule_passes_preferences_weather_and_calendar_to_fr(monkeypatch):
     request = AgentRecommendationRequest(
-        message="내 옷만 써서 날씨와 일정에 맞춰 추천해줘",
+        message="내 옷만 써서 일정에 맞춰 추천해줘",
         place="서울",
         date="2026-11-27",
         time="09:00",
@@ -127,6 +131,7 @@ def test_wardrobe_only_schedule_passes_preferences_weather_and_calendar_to_fr(mo
     }
     assert context["preference"] == PREFERENCE
     assert context["feedback_summary"] == FEEDBACK
+    assert "weather_notice" not in result.model_dump()
     assert context["weather"] == WEATHER
     assert context["calendar_events"] == [EVENT]
     assert context["wardrobe_only"] is True
@@ -143,6 +148,63 @@ def test_wardrobe_only_schedule_passes_preferences_weather_and_calendar_to_fr(mo
         "unavailable",
     ]
     assert [item.item_id for item in result.looks[3].items] == [71, 72, 73]
+
+
+@pytest.mark.parametrize("error", [
+    WeatherInputError("예보 범위 밖"),
+    AmbiguousPlaceError([]),
+    ExternalServiceError("응답 없음"),
+])
+def test_optional_weather_failure_keeps_calendar_and_outfits(monkeypatch, error):
+    def fail(place, date, time):
+        assert (place, date, time) == ("전주대학교", "2026-12-01", "13:00")
+        raise error
+
+    request = AgentRecommendationRequest(
+        message="일정에 맞춰 추천해줘", place="전주대학교", date="2026-12-01", time="13:00",
+    )
+    looks = [_available(i) for i in (1, 2, 3, 4)] + [_unavailable(5)]
+    result, context = _recommend(monkeypatch, request, WARDROBE, looks, weather_lookup=fail)
+    assert len(result.looks) == 5 and result.weather_notice
+    assert "weather" not in context and "날씨" not in result.context_summary
+    assert result.called_tools == ["get_user_context", "get_wardrobe", "get_calendar_events"]
+    assert context["calendar_events"] == [EVENT]
+
+
+def test_slow_weather_allows_outfits_before_lookup_finishes(monkeypatch):
+    release = Event()
+    monkeypatch.setattr(tool_registry, "_WEATHER_WAIT_SECONDS", 0.03)
+
+    def slow(*_args):
+        release.wait(2)
+        return WEATHER
+
+    request = AgentRecommendationRequest(
+        message="코디를 추천해줘", place="전주대학교", date="2026-12-01", time="13:00",
+    )
+    looks = [_available(i) for i in (1, 2, 3, 4)] + [_unavailable(5)]
+    try:
+        start = monotonic()
+        result, context = _recommend(monkeypatch, request, WARDROBE, looks, weather_lookup=slow)
+        assert monotonic() - start < 1
+        assert len(result.looks) == 5 and result.weather_notice
+        assert "weather" not in context and "get_weather" not in result.called_tools
+    finally:
+        release.set()
+
+
+def test_request_cancelled_during_optional_weather_still_aborts(monkeypatch):
+    scope = RecommendationScope("cancel-weather")
+
+    def cancel(*_args):
+        scope.cancel()
+        return WEATHER
+
+    request = AgentRecommendationRequest(
+        message="코디를 추천해줘", place="전주대학교", date="2026-12-01", time="13:00",
+    )
+    with scope.activate(), pytest.raises(ClientDisconnected):
+        _recommend(monkeypatch, request, [], [], weather_lookup=cancel)
 
 
 @pytest.mark.parametrize("wardrobe", [[], WARDROBE[:2]], ids=["empty", "missing-shoes"])

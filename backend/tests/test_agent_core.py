@@ -54,6 +54,36 @@ def test_five_look_request_always_fetches_wardrobe_even_without_keyword():
     assert [call.name for call in plan.calls] == ["get_user_context", "get_wardrobe"]
 
 
+@pytest.mark.parametrize(("message", "include_weather", "expect_weather"), [
+    ("발표하러 가는 코디", None, True),
+    ("발표하러 가는 코디", True, True),
+    ("날씨 고려해서 추천", False, False),
+    ("날씨는 고려하지 말고 추천", True, False),
+    ("날씨 다시 조회하지 말고 내 옷으로 추천", None, False),
+    ("날씨 빼고 추천", None, False),
+    ("날씨는 빼지 말고 추천", None, True),
+    ("날씨를 제외하지 말고 추천", None, True),
+    ("날씨는 제외하고 추천", None, False),
+])
+def test_destination_weather_with_complete_schedule(message, include_weather, expect_weather):
+    request = AgentRecommendationRequest(
+        message=message, place="전주대학교", date="2026-12-01", time="13:00",
+        include_weather=include_weather,
+    )
+    names = [call.name for call in MockInferenceEngine().plan(request).calls]
+    assert ("get_weather" in names) == expect_weather
+
+
+@pytest.mark.parametrize("missing", ["place", "date", "time"])
+def test_incomplete_schedule_skips_weather(missing):
+    fields = {"place": "전주대학교", "date": "2026-12-01", "time": "13:00"}
+    del fields[missing]
+    request = AgentRecommendationRequest(message="날씨 고려해서 추천", **fields)
+    assert [call.name for call in MockInferenceEngine().plan(request).calls] == [
+        "get_user_context", "get_wardrobe",
+    ]
+
+
 def test_mock_router_respects_explicit_weather_no_call_request():
     request = AgentRecommendationRequest(
         message="지금 31도야. 날씨 다시 조회하지 말고 내 옷으로 여름 코디 추천해줘"
@@ -79,13 +109,9 @@ def test_router_validates_all_arguments_before_any_tool_runs():
             "get_weather": ToolDefinition(WeatherArguments, handler),
         }
     )
-    request = AgentRecommendationRequest(
-        message="내일 날씨에 맞춰 추천해줘",
-        date="2026-11-04",
-        time="08:30",
-    )
-    plan = MockInferenceEngine().plan(request)
-
+    plan = AgentPlan(calls=[
+        ToolCall(name="get_user_context"), ToolCall(name="get_weather", arguments={"date": "bad"})
+    ])
     with pytest.raises(ToolArgumentError, match="get_weather"):
         registry.execute(plan, ToolRuntime(db=cast(Session, object()), user_id=1))
     assert executed == []

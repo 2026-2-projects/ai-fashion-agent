@@ -124,6 +124,14 @@ body.cm-app #recommendation .recommendation-container {
 #recommendation .recommendation-example:hover {background:var(--cm-sage)}
 #recommendation .recommendation-options {margin-top:22px;min-width:0;border-top:1px solid var(--cm-line);padding-top:16px}
 #recommendation .recommendation-options summary {font-size:13px;color:var(--cm-forest);font-weight:750;padding:0 0 12px;cursor:pointer}
+#recommendation .recommendation-weather-choice {
+  display:flex; align-items:center; gap:8px; min-height:44px; margin-top:10px;
+  font-size:14px; font-weight:650; cursor:pointer;
+}
+#recommendation .recommendation-weather-choice input {
+  width:18px; height:18px; margin:0; accent-color:var(--cm-forest);
+}
+#recommendation #recommendation-weather-hint {margin:0}
 #recommendation .recommendation-context-grid {display:grid;grid-template-columns:1fr 1fr;gap:12px 9px;align-items:start}
 #recommendation .recommendation-context-field:first-child {grid-column:1/-1}
 #recommendation .recommendation-context-field label {display:block;font-size:12px;margin-bottom:7px}

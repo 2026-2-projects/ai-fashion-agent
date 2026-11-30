@@ -28,22 +28,23 @@ export function clearRecommendationSnapshot(ownerId) {
 }
 
 export function saveRecommendationSnapshot(ownerId, memory) {
-  if (!validId(ownerId) || memory?.ownerId !== ownerId || !memory?.result) return false;
+  if (!validId(ownerId) || memory?.ownerId !== ownerId || (!memory.result && !memory.draft)) return false;
   const s = storage();
   if (!s) return false;
   try {
-    const result = validateRecommendation(memory.result);
+    const result = memory.result ? validateRecommendation(memory.result) : null;
     const images = [];
     for (const [lookId, record] of memory.images instanceof Map ? memory.images : []) {
       if (record?.phase !== "ready" || !record.data) continue;
-      const look = result.looks.find(x => x.look_id === lookId);
+      const look = result?.looks.find(x => x.look_id === lookId);
       if (!look) continue;
       validateLookImages(record.data, result.recommendation_id, look);
       images.push({ lookId, data: record.data, expanded: Boolean(record.expanded) });
     }
-    const draft = {};
+    // Before the first recommendation, remember only the weather preference across reloads.
+    const draft = { include_weather: memory.draft?.include_weather !== false };
     for (const field of ["message", "place", "date", "time"]) {
-      const value = memory.draft?.[field];
+      const value = result ? memory.draft?.[field] : "";
       draft[field] = typeof value === "string" ? value.slice(0, field === "message" ? 1000 : 100) : "";
     }
     const value = JSON.stringify({ v: 1, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, images });
@@ -66,12 +67,12 @@ export function loadRecommendationSnapshot(ownerId) {
       clearRecommendationSnapshot(ownerId);
       return null;
     }
-    const result = validateRecommendation(cached.result);
+    const result = cached.result === null ? null : validateRecommendation(cached.result);
     const images = new Map();
     if (!Array.isArray(cached.images) || cached.images.length > 5) throw Error("Invalid cached image records");
     if (new Set(cached.images.map(entry => entry.lookId)).size !== cached.images.length) throw Error("Duplicate look id");
     for (const entry of cached.images) {
-      const look = result.looks.find(x => x.look_id === entry.lookId);
+      const look = result?.looks.find(x => x.look_id === entry.lookId);
       if (!look) throw Error("Unknown look");
       validateLookImages(entry.data, result.recommendation_id, look);
       // Keep the outfit when shopping matches need refreshing for a new matching policy.
@@ -81,7 +82,7 @@ export function loadRecommendationSnapshot(ownerId) {
       images.set(entry.lookId, { phase: "ready", expanded: entry.expanded === true,
         data: entry.data, error: "" });
     }
-    const draft = {};
+    const draft = { include_weather: cached.draft?.include_weather !== false };
     for (const field of ["message", "place", "date", "time"]) {
       if (typeof cached.draft?.[field] !== "string") throw Error("Invalid draft");
       draft[field] = cached.draft[field].slice(0, field === "message" ? 1000 : 100);

@@ -1,18 +1,29 @@
 """허용된 4개 Tool의 인자 검증과 실제 Backend 호출 어댑터."""
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, datetime
+from threading import BoundedSemaphore
+from time import monotonic
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
+from app.agent.cancellation import current_scope
 from app.agent.contracts import AgentPlan, ToolName
 from app.agent.tools.calendar import get_calendar_events
 from app.agent.tools.user_context import get_user_context
 from app.agent.tools.wardrobe import get_wardrobe
 from app.agent.tools.weather import get_weather
+from app.services.errors import ForecastUnavailableError, WeatherToolError
+
+# Slow external requests may outlive the caller. Limit in-flight lookups and never queue more.
+_WEATHER_WORKERS = 4
+_weather_pool = ThreadPoolExecutor(max_workers=_WEATHER_WORKERS, thread_name_prefix="forecast")
+_weather_slots = BoundedSemaphore(_WEATHER_WORKERS)
+_WEATHER_WAIT_SECONDS = 5.0
 
 
 class AgentRoutingError(Exception):
@@ -130,7 +141,12 @@ class ToolRegistry:
         calls = self.validate_plan(plan)
         results: dict[ToolName, Any] = {}
         for call in calls:
-            results[call.name] = call.definition.handler(runtime, call.arguments)
+            try:
+                results[call.name] = call.definition.handler(runtime, call.arguments)
+            except WeatherToolError:
+                if call.name != "get_weather":
+                    raise
+                # The service adds a notice for an attempted lookup with no result.
         return results
 
 
@@ -147,7 +163,32 @@ def _wardrobe(runtime: ToolRuntime, arguments: BaseModel) -> list[dict]:
 def _weather(runtime: ToolRuntime, arguments: BaseModel) -> dict[str, int | float | str]:
     del runtime
     assert isinstance(arguments, WeatherArguments)
-    return get_weather(arguments.place, arguments.date, arguments.time)
+    scope = current_scope()
+    budget = _WEATHER_WAIT_SECONDS
+    if scope is not None:
+        scope.checkpoint()
+        remaining = scope.remaining_seconds
+        if remaining is not None:
+            budget = min(budget, remaining / 4)  # Leave time for the recommendation itself.
+    deadline = monotonic() + budget
+    if not _weather_slots.acquire(blocking=False):
+        raise ForecastUnavailableError("날씨 조회가 지연되고 있습니다.")
+    try:
+        # The detached lookup receives only plain values, never the request's DB session.
+        future = _weather_pool.submit(get_weather, arguments.place, arguments.date, arguments.time)
+    except BaseException:
+        _weather_slots.release()
+        raise
+    future.add_done_callback(lambda _: _weather_slots.release())
+    while True:
+        if scope is not None:
+            scope.checkpoint()
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise ForecastUnavailableError("날씨 조회 대기 시간이 지났습니다.")
+        done, _ = wait((future,), timeout=min(0.1, remaining))
+        if done:
+            return future.result()
 
 
 def _calendar(runtime: ToolRuntime, arguments: BaseModel) -> list[dict[str, str | bool]]:

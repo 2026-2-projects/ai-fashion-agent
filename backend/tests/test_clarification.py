@@ -179,10 +179,23 @@ def test_skip_keeps_explicit_form_and_goes_ready(rules):
     assert "장소: 부산" in result.resolved_request.message
 
 
-def test_skip_unknown_weather_place_does_not_break_mock_engine(rules):
-    result = rules.inspect(req("날씨 고려해서 코디 추천해줘", skip=True))
+@pytest.mark.parametrize("skip", [True, False])
+def test_missing_weather_place_continues_with_original_request(rules, skip):
+    prompt = "날씨 고려해서 코디 추천해줘"
+    result = rules.inspect(req(prompt, skip=skip))
     assert result.decision == "ready" and result.resolved_request.place is None
-    assert "날씨 조회하지 마" in result.resolved_request.message
+    assert result.resolved_request.message == prompt
+
+
+def test_clarification_preserves_weather_choice_after_followup(rules):
+    form = {"place": "부산", "date": "2026-11-24", "time": "13:00", "include_weather": False}
+    prompt = "서울에 갈 때 입을 옷을 추천해줘"
+    first = rules.inspect(req(prompt, **form))
+    assert first.question_id == "place_conflict"
+    assert first.resolved_request.include_weather is False
+    final = rules.inspect(req(prompt, **form, answers=[reply("place_conflict", "요청 문장: 서울")]))
+    assert final.decision == "ready" and final.resolved_request.place == "서울"
+    assert final.resolved_request.include_weather is False
 
 
 def test_invalid_fields_and_duplicate_questions_are_rejected():

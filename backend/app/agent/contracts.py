@@ -45,6 +45,7 @@ class AgentRecommendationRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    include_weather: bool | None = None
     message: NonEmptyText = Field(max_length=1000)
     place: NonEmptyText | None = Field(default=None, max_length=100)
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -140,6 +141,7 @@ class AgentRecommendationResult(AgentDraft):
     type: Literal["fashion_recommendation"] = "fashion_recommendation"
     action: Literal["generate_five_looks"] = "generate_five_looks"
     called_tools: list[ToolName]
+    weather_notice: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AgentRecommendationResponse(AgentRecommendationResult):
