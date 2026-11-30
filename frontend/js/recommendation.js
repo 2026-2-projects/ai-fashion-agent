@@ -1,10 +1,10 @@
-import { mountClarificationUI } from "./clarification-ui.js";
+import { mountClarificationUI } from "./clarification-ui.js?v=8b2039d";
 import { isMissingVisitDetail, showMissingVisitFields, syncVisitFields } from "./recommendation-visit.js";
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
-import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js";
+import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js?v=8a26197";
 import { isPlausibleProductImage } from "./product-image-check.js";
-import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js";
+import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js?v=4e9cfb1";
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
 import {
   buildRecommendationRequest, validateRecommendation, validateLookImages,
@@ -540,12 +540,13 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   for (const button of exampleButtons) {
     button.addEventListener("click", () => {
       if (locked()) return;
-      const cancel = button.getAttribute("aria-pressed") === "true";
+      const cancel = beforeExample !== null && promptField.value === button.dataset.prompt;
       beforeExample ??= { message: promptField.value, include_weather: includeWeather.checked };
       promptField.value = cancel ? beforeExample.message : button.dataset.prompt;
       includeWeather.checked = (!cancel && button.dataset.context === "weather") || beforeExample.include_weather;
       if (!cancel && button.dataset.context) $("recommendation-options").open = true;
       if (cancel) beforeExample = null;
+      syncExampleButtons();
       promptField.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }

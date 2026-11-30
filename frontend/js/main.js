@@ -2,10 +2,10 @@ import { getCurrentUser, login, logout, refreshSession, signup } from "./auth.js
 import { createSettingsController } from "./settings.js?v=9b3dc7b";
 import { createWardrobeController } from "./wardrobe.js?v=camera-2";
 import { createCalendarController } from "./calendar.js";
-import { createRecommendationController } from "./recommendation.js";
-import { clearRecommendationSnapshots } from "./recommendation-snapshot.js";
+import { createRecommendationController } from "./recommendation.js?v=preset-buttons-3";
+import { clearRecommendationSnapshots } from "./recommendation-snapshot.js?v=8a26197";
 // CLOMORI_RECOMMENDATION_FIXES_V3
-import { createSavedController } from "./saved.js";
+import { createSavedController } from "./saved.js?v=preset-buttons-3";
 import { createDataManagementController } from "./data-management.js";
 
 const pages = [...document.querySelectorAll(".page")];

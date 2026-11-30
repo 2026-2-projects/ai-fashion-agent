@@ -1,8 +1,8 @@
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
 import { isPlausibleProductImage } from "./product-image-check.js";
-import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js";
-import { loadRecommendationSnapshot } from "./recommendation-snapshot.js";
+import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js?v=4e9cfb1";
+import { loadRecommendationSnapshot } from "./recommendation-snapshot.js?v=8a26197";
 // CLOMORI_IMAGE_LAYOUT_PARITY_V5
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
 // CLOMORI_RECOMMENDATION_FIXES_V3
