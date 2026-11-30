@@ -1,6 +1,6 @@
 import { getCurrentUser, login, logout, refreshSession, signup } from "./auth.js";
-import { createSettingsController } from "./settings.js";
-import { createWardrobeController } from "./wardrobe.js";
+import { createSettingsController } from "./settings.js?v=9b3dc7b";
+import { createWardrobeController } from "./wardrobe.js?v=9b3dc7b";
 import { createCalendarController } from "./calendar.js";
 import { createRecommendationController } from "./recommendation.js";
 import { clearRecommendationSnapshots } from "./recommendation-snapshot.js";
