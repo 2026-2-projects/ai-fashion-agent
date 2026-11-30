@@ -4,10 +4,12 @@ function isPhone() {
   const ua = navigator.userAgent;
   if (/iPad|Tablet|Silk\//i.test(ua)) return false;
   if (/iPhone|iPod|Windows Phone|Android.*Mobile|Mobi\//i.test(ua)) return true;
+  const shortSide = Math.min(screen.width, screen.height);
+  // Some Android tablets expose a mobile client hint even with a tablet UA.
+  if (/Android/i.test(ua) && shortSide >= 600) return false;
   if (navigator.userAgentData?.mobile) return true;
   // Desktop-mode mobile browsers may identify themselves as a Mac or Linux PC.
   // The short side of the screen is stable when rotating or resizing the window.
-  const shortSide = Math.min(screen.width, screen.height);
   return navigator.maxTouchPoints > 1 && /Macintosh|Linux/i.test(ua)
     && shortSide > 0 && shortSide < 600;
 }
