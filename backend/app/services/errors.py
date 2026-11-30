@@ -4,6 +4,8 @@
 class WeatherToolError(Exception):
     """Location/Weather 처리의 기본 오류."""
 
+    recommendation_notice = "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
+
 
 class WeatherInputError(WeatherToolError):
     """날짜, 시간 또는 장소 입력이 유효하지 않음."""
@@ -24,9 +26,18 @@ class ServiceConfigurationError(WeatherToolError):
 class PlaceNotFoundError(WeatherToolError):
     """검색어에 해당하는 장소가 없음."""
 
+    recommendation_notice = (
+        "목적지를 찾지 못해 날씨 없이 추천했어요. 지역명이나 정확한 장소 이름을 입력해 주세요."
+    )
+
 
 class AmbiguousPlaceError(WeatherToolError):
     """장소를 하나로 안전하게 결정할 수 없음."""
+
+    recommendation_notice = (
+        "같은 이름이나 비슷한 장소가 여러 곳이라 날씨 없이 추천했어요. "
+        "시·군·구를 함께 입력해 주세요."
+    )
 
     def __init__(self, candidates: list[dict[str, str]]) -> None:
         super().__init__("동일하거나 유사한 장소가 여러 개 검색되었습니다.")

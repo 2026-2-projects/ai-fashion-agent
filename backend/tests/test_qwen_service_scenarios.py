@@ -19,7 +19,12 @@ from app.agent.service import AgentResultError, AgentService
 from app.agent.settings import QwenSettings
 from app.agent.tool_registry import ToolRuntime, default_tool_registry
 from app.agent.tools import weather as weather_tool
-from app.services.errors import AmbiguousPlaceError, ExternalServiceError, WeatherInputError
+from app.services.errors import (
+    AmbiguousPlaceError,
+    ExternalServiceError,
+    PlaceNotFoundError,
+    WeatherInputError,
+)
 
 ROLES = (
     "preference_best",
@@ -152,12 +157,13 @@ def test_wardrobe_only_schedule_passes_preferences_weather_and_calendar_to_fr(mo
     assert [item.item_id for item in result.looks[3].items] == [71, 72, 73]
 
 
-@pytest.mark.parametrize("error", [
-    WeatherInputError("예보 범위 밖"),
-    AmbiguousPlaceError([]),
-    ExternalServiceError("응답 없음"),
+@pytest.mark.parametrize(("error", "notice"), [
+    (WeatherInputError("예보 범위 밖"), "방문 시간대 예보를 확인할 수 없어"),
+    (AmbiguousPlaceError([]), "같은 이름이나 비슷한 장소가 여러 곳"),
+    (PlaceNotFoundError("검색된 장소가 없습니다"), "목적지를 찾지 못해"),
+    (ExternalServiceError("응답 없음"), "방문 시간대 예보를 확인할 수 없어"),
 ])
-def test_optional_weather_failure_keeps_calendar_and_outfits(monkeypatch, error):
+def test_optional_weather_failure_keeps_calendar_and_outfits(monkeypatch, error, notice):
     def fail(place, date, time):
         assert (place, date, time) == ("전주대학교", "2026-12-01", "13:00")
         raise error
@@ -168,9 +174,7 @@ def test_optional_weather_failure_keeps_calendar_and_outfits(monkeypatch, error)
     looks = [_available(i) for i in (1, 2, 3, 4)] + [_unavailable(5)]
     result, context = _recommend(monkeypatch, request, WARDROBE, looks, weather_lookup=fail)
     assert len(result.looks) == 5
-    assert result.weather_notice == (
-        "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
-    )
+    assert notice in result.weather_notice
     assert "weather" not in context and "날씨" not in result.context_summary
     assert result.called_tools == ["get_user_context", "get_wardrobe", "get_calendar_events"]
     assert context["calendar_events"] == [EVENT]

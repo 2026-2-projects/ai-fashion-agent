@@ -16,6 +16,9 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   const fields = { message: "recommendation-prompt", place: "recommendation-place", date: "recommendation-date", time: "recommendation-time" };
   const form = $("recommendation-form");
   const includeWeather = $("recommendation-include-weather");
+  const promptField = form.elements.message;
+  const exampleButtons = [...form.querySelectorAll(".recommendation-example")];
+  let beforeExample = null;
   let epoch = 0, active = false, ownerId = null, busy = false, ready = false, operation = "";
   // CLOMORI_RECOMMENDATION_FIXES_V3
   // Session-only, account-scoped snapshot: validated before a reload restores it.
@@ -56,11 +59,22 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
         && Object.keys(draft).every(key => draft[key] === previous[key])) {
       draft.confirmedMessage = previous.confirmedMessage;
     }
+    if (beforeExample) draft.beforeExample = beforeExample;
     return draft;
+  }
+  function syncExampleButtons() {
+    const selected = exampleButtons.find(button => button.dataset.prompt === promptField.value
+      && (button.dataset.context !== "weather" || includeWeather.checked));
+    for (const button of exampleButtons) button.setAttribute("aria-pressed", String(button === selected));
+    if (!selected) beforeExample = null;
+    // Drafts from before toggle buttons only contain the example text.
+    else if (!beforeExample) beforeExample = { message: "", include_weather: includeWeather.checked };
   }
   function fillForm(data) {
     for (const [key, id] of Object.entries(fields)) $(id).value = data?.[key] ?? "";
     includeWeather.checked = data?.include_weather !== false;
+    beforeExample = data?.beforeExample ?? null;
+    syncExampleButtons();
     syncVisitFields(form);
   }
   function persist() {
@@ -90,7 +104,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       item.toggle.disabled = disabled;
       if (item.retry) item.retry.disabled = disabled;
     }
-    for (const button of document.querySelectorAll(".recommendation-example")) button.disabled = disabled;
+    for (const button of exampleButtons) button.disabled = disabled;
     interactions.refreshControls();
   }
   function reset() {
@@ -504,19 +518,35 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     getConfirmedMessage: () => readForm().confirmedMessage,
     onReady: generate,
   });
-  form.addEventListener("input", () => { syncVisitFields(form); rememberDraft(); });
-  form.addEventListener("change", rememberDraft);
+  function onFormEdit(event) {
+    if (event.target === includeWeather && beforeExample) {
+      const weatherExample = form.querySelector('[data-context="weather"]');
+      if (!includeWeather.checked && promptField.value === weatherExample.dataset.prompt) {
+        promptField.value = beforeExample.message;
+        beforeExample = null;
+      } else {
+        beforeExample = { ...beforeExample, include_weather: includeWeather.checked };
+      }
+    }
+    syncExampleButtons();
+    syncVisitFields(form);
+    rememberDraft();
+  }
+  form.addEventListener("input", onFormEdit);
+  form.addEventListener("change", onFormEdit);
   $("recommendation-retry").addEventListener("click", () => {
     if (!busy && !isBlocked()) void open();
   });
-  for (const button of document.querySelectorAll(".recommendation-example")) {
+  for (const button of exampleButtons) {
     button.addEventListener("click", () => {
       if (locked()) return;
-      $("recommendation-prompt").value = button.dataset.prompt || "";
-      if (button.dataset.context) $("recommendation-options").open = true;
-      if (button.dataset.context === "weather") includeWeather.checked = true;
-      $("recommendation-prompt").dispatchEvent(new Event("input", { bubbles: true }));
-      $("recommendation-prompt").focus();
+      const cancel = button.getAttribute("aria-pressed") === "true";
+      beforeExample ??= { message: promptField.value, include_weather: includeWeather.checked };
+      promptField.value = cancel ? beforeExample.message : button.dataset.prompt;
+      includeWeather.checked = (!cancel && button.dataset.context === "weather") || beforeExample.include_weather;
+      if (!cancel && button.dataset.context) $("recommendation-options").open = true;
+      if (cancel) beforeExample = null;
+      promptField.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
   reset();

@@ -14,6 +14,15 @@ function isConfirmedMessage(original, resolved) {
   return resolved.startsWith(prefix) && CONFIRMATION_LABEL.test(resolved.slice(prefix.length));
 }
 
+function copyExampleUndo(draft) {
+  const undo = draft?.beforeExample;
+  if (typeof undo?.message === "string" && Array.from(undo.message).length <= 1000
+      && typeof undo.include_weather === "boolean") {
+    return { beforeExample: { message: undo.message, include_weather: undo.include_weather } };
+  }
+  return {};
+}
+
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 160_000;
 const key = ownerId => PREFIX + ownerId;
@@ -51,7 +60,7 @@ export function saveRecommendationSnapshot(ownerId, memory) {
       images.push({ lookId, data: record.data, expanded: Boolean(record.expanded) });
     }
     // Before the first recommendation, remember only the weather preference across reloads.
-    const draft = { include_weather: memory.draft?.include_weather !== false };
+    const draft = { include_weather: memory.draft?.include_weather !== false, ...copyExampleUndo(result && memory.draft) };
     for (const field of ["message", "place", "date", "time"]) {
       const value = result ? memory.draft?.[field] : "";
       draft[field] = typeof value === "string" ? Array.from(value).slice(0, field === "message" ? 1000 : 100).join("") : "";
@@ -94,7 +103,7 @@ export function loadRecommendationSnapshot(ownerId) {
       images.set(entry.lookId, { phase: "ready", expanded: entry.expanded === true,
         data: entry.data, error: "" });
     }
-    const draft = { include_weather: cached.draft?.include_weather !== false };
+    const draft = { include_weather: cached.draft?.include_weather !== false, ...copyExampleUndo(result && cached.draft) };
     for (const field of ["message", "place", "date", "time"]) {
       if (typeof cached.draft?.[field] !== "string") throw Error("Invalid draft");
       draft[field] = Array.from(cached.draft[field]).slice(0, field === "message" ? 1000 : 100).join("");

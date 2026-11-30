@@ -523,10 +523,10 @@
           <textarea id="recommendation-prompt" name="message" rows="5" maxlength="1000"
                     placeholder="오늘 입을 데일리 코디를 추천해줘." aria-describedby="recommendation-prompt-hint recommendation-form-hint" required autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
           <p id="recommendation-prompt-hint" class="input-hint">원하는 스타일이나 상황을 1,000자 이내로 적어 주세요.</p>
-          <div class="recommendation-examples" aria-label="추천 요청 예시">
-            <button type="button" class="recommendation-example" data-prompt="내 옷만으로 코디를 추천해줘.">내 옷으로</button>
-            <button type="button" class="recommendation-example" data-context="calendar" data-prompt="선택한 날짜의 일정을 참고해서 코디 추천해줘.">일정 참고</button>
-            <button type="button" class="recommendation-example" data-context="weather" data-prompt="선택한 장소와 날짜, 시간의 날씨를 고려해서 코디 추천해줘.">날씨 고려</button>
+          <div class="recommendation-examples" role="group" aria-label="추천 요청 예시">
+            <button type="button" class="recommendation-example" aria-pressed="false" data-prompt="내 옷만으로 코디를 추천해줘.">내 옷으로</button>
+            <button type="button" class="recommendation-example" aria-pressed="false" data-context="calendar" data-prompt="선택한 날짜의 일정을 참고해서 코디 추천해줘.">일정 참고</button>
+            <button type="button" class="recommendation-example" aria-pressed="false" data-context="weather" data-prompt="선택한 장소와 날짜, 시간의 날씨를 고려해서 코디 추천해줘.">날씨 고려</button>
           </div>
           <details id="recommendation-options" class="recommendation-options" open>
             <summary>장소·날짜·시간 입력</summary>

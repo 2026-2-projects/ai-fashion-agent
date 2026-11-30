@@ -17,7 +17,7 @@ from app.agent.tools.calendar import get_calendar_events
 from app.agent.tools.user_context import get_user_context
 from app.agent.tools.wardrobe import get_wardrobe
 from app.agent.tools.weather import get_weather
-from app.services.errors import ForecastUnavailableError, ForecastWindowError, WeatherToolError
+from app.services.errors import ForecastUnavailableError, WeatherToolError
 
 # Slow external requests may outlive the caller. Limit in-flight lookups and never queue more.
 _WEATHER_WORKERS = 4
@@ -152,10 +152,7 @@ class ToolRegistry:
             except WeatherToolError as exc:
                 if call.name != "get_weather":
                     raise
-                results.weather_notice = (
-                    exc.recommendation_notice if isinstance(exc, ForecastWindowError)
-                    else "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
-                )
+                results.weather_notice = exc.recommendation_notice
         return results
 
 
