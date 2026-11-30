@@ -1,11 +1,21 @@
 import { getCurrentUser, refreshSession, authenticatedRequest } from "./auth.js";
 import { ApiError } from "./api.js";
+import { fillSelect, selectedValue, formChoices, retainedValues } from "./form-options.js";
 
 const OPTIONS = {
   preferred_styles: [["minimal", "미니멀"], ["casual", "캐주얼"], ["street", "스트릿"], ["classic", "클래식"]],
-  preferred_colors: [["black", "Black"], ["white", "White"], ["navy", "Navy"], ["beige", "Beige"]],
-  disliked_colors: [["red", "Red"], ["pink", "Pink"], ["yellow", "Yellow"]],
-  preferred_fit: [["slim", "Slim"], ["regular", "Regular"], ["wide", "Wide"], ["oversized", "Oversized"]],
+  preferred_colors: [
+    ["black", "Black", "검정", "검정색", "검은색", "블랙"], ["white", "White", "흰색", "하양", "화이트"],
+    ["navy", "Navy", "네이비", "남색"], ["beige", "Beige", "베이지"],
+  ],
+  disliked_colors: [
+    ["red", "Red", "빨강", "빨강색", "빨간색", "레드"], ["pink", "Pink", "분홍", "분홍색", "핑크"],
+    ["yellow", "Yellow", "노랑", "노란색", "옐로"],
+  ],
+  preferred_fit: [
+    ["slim", "Slim", "슬림"], ["regular", "Regular", "레귤러"],
+    ["wide", "Wide", "와이드"], ["oversized", "Oversized", "오버사이즈"],
+  ],
 };
 const CONTAINERS = {
   preferred_styles: "preferred-styles-options", preferred_colors: "preferred-colors-options",
@@ -17,7 +27,7 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
   const forms = { profile: $("profile-form"), preferences: $("preferences-form") };
   const fields = { profile: $("profile-fields"), preferences: $("preferences-fields") };
   const owner = { profile: null, preferences: null };
-  const loadedArrays = { preferred_styles: [], preferred_colors: [], disliked_colors: [] };
+  const savedChoices = { preferred_styles: [], preferred_colors: [], disliked_colors: [], preferred_fit: [] };
   let epoch = 0;
   let activeRoute = null;
   let saving = false;
@@ -52,15 +62,7 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
   function choices(name, selected) {
     const container = $(CONTAINERS[name]);
     container.replaceChildren();
-    const options = [...OPTIONS[name]];
-    const known = new Set(options.map(([value]) => value));
-    for (const value of selected) {
-      if (!known.has(value)) {
-        options.push([value, `${value || "빈 값"} (기존)`]);
-        known.add(value);
-      }
-    }
-    function add(value, label, none = false) {
+    function add(value, label, checked, none = false) {
       const wrapper = document.createElement("label");
       wrapper.className = "choice";
       const input = document.createElement("input");
@@ -68,15 +70,15 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
       input.name = name;
       input.value = value;
       if (none) input.dataset.none = "true";
-      input.checked = none ? selected.length === 0 : selected.includes(value);
+      input.checked = checked;
       const text = document.createElement("span");
       text.className = "choice-label";
       text.textContent = label;
       wrapper.append(input, text);
       container.append(wrapper);
     }
-    for (const [value, label] of options) add(value, label);
-    if (name === "disliked_colors") add("__none__", "없음", true);
+    for (const { value, label, checked } of formChoices(OPTIONS[name], selected)) add(value, label, checked);
+    if (name === "disliked_colors") add("__none__", "없음", selected.length === 0, true);
   }
 
   function reset() {
@@ -92,25 +94,11 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
       message(route);
     }
     for (const select of [$("profile-gender"), $("profile-age-group")]) {
-      select.querySelectorAll("option[data-existing]").forEach((option) => option.remove());
-      select.value = "";
+      fillSelect(select, "");
     }
     for (const name of Object.keys(OPTIONS)) choices(name, []);
-    for (const name of Object.keys(loadedArrays)) loadedArrays[name] = [];
+    for (const name of Object.keys(savedChoices)) savedChoices[name] = [];
     updateOtherField();
-  }
-
-  function selectExisting(id, value) {
-    const select = $(id);
-    select.querySelectorAll("option[data-existing]").forEach((option) => option.remove());
-    if (value !== null && ![...select.options].some((option) => option.value === value)) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = `${value} (기존)`;
-      option.dataset.existing = "true";
-      select.append(option);
-    }
-    select.value = value ?? "";
   }
 
   function fill(route, data) {
@@ -119,8 +107,8 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
         || !(data.height_cm === null || Number.isInteger(data.height_cm))) {
         throw new ApiError("프로필 응답을 확인하지 못했습니다. 다시 불러와 주세요.");
       }
-      selectExisting("profile-gender", data.gender);
-      selectExisting("profile-age-group", data.age_group);
+      fillSelect($("profile-gender"), data.gender);
+      fillSelect($("profile-age-group"), data.age_group);
       $("profile-height").value = data.height_cm ?? "";
       const known = [...$("profile-body-type").options].some((option) => option.value === data.body_type && option.value !== "__other__");
       $("profile-body-type").value = data.body_type === null ? "" : known ? data.body_type : "__other__";
@@ -135,9 +123,9 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
       if (!(data.preferred_fit === null || typeof data.preferred_fit === "string")) {
         throw new ApiError("취향 응답을 확인하지 못했습니다. 다시 불러와 주세요.");
       }
-      for (const name of Object.keys(loadedArrays)) loadedArrays[name] = [...data[name]];
       for (const name of Object.keys(OPTIONS)) {
-        choices(name, name === "preferred_fit" ? (data[name] === null ? [] : [data[name]]) : data[name]);
+        savedChoices[name] = name === "preferred_fit" ? [data[name]].filter((value) => value !== null) : data[name];
+        choices(name, savedChoices[name]);
       }
     }
   }
@@ -207,8 +195,8 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
       return invalid("profile", "기타 체형 설명을 1~50자로 입력해 주세요.", custom);
     }
     return {
-      gender: $("profile-gender").value || null,
-      age_group: $("profile-age-group").value || null,
+      gender: selectedValue($("profile-gender")) || null,
+      age_group: selectedValue($("profile-age-group")) || null,
       height_cm: heightValue,
       body_type: other ? custom.value : $("profile-body-type").value || null,
     };
@@ -232,19 +220,13 @@ export function createSettingsController({ navigate, onSessionChange, onSessionE
     }
     function preservedValues(name) {
       const checkedValues = selected[name].filter((input) => !input.dataset.none).map((input) => input.value);
-      const checkedSet = new Set(checkedValues);
-      const originalSet = new Set(loadedArrays[name]);
-      // Order is meaningful to the recommender; preserve existing duplicates too.
-      return [
-        ...loadedArrays[name].filter((value) => checkedSet.has(value)),
-        ...checkedValues.filter((value) => !originalSet.has(value)),
-      ];
+      return retainedValues(OPTIONS[name], savedChoices[name], checkedValues);
     }
     const result = {
       preferred_styles: preservedValues("preferred_styles"),
       preferred_colors: preservedValues("preferred_colors"),
       disliked_colors: preservedValues("disliked_colors"),
-      preferred_fit: selected.preferred_fit[0].value,
+      preferred_fit: preservedValues("preferred_fit")[0],
     };
     const normalize = (value) => value.normalize("NFKC").trim().toLowerCase();
     const liked = new Set(result.preferred_colors.map(normalize).filter(Boolean));

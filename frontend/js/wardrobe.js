@@ -1,6 +1,7 @@
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
+import { fillSelect, selectedValue, formChoices, retainedValues } from "./form-options.js";
 import {
-  CATEGORY_OPTIONS, SEASON_OPTIONS, MAX_IMAGE_PIXELS,
+  CATEGORY_OPTIONS, FIT_OPTIONS, SEASON_OPTIONS, MAX_IMAGE_PIXELS,
   normalizeCategory, categoryLabel, fitLabel, seasonLabel,
   validateItem, validateWardrobeInput, validatePhotoFile, imageSource, itemTitle, metadataEqual,
 } from "./wardrobe-model.js";
@@ -95,8 +96,7 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
     uncertainCreate = false;
     form.reset();
     for (const id of ["wardrobe-category", "wardrobe-fit"]) {
-      $(id).querySelectorAll("option[data-existing]").forEach((node) => node.remove());
-      $(id).value = "";
+      fillSelect($(id), "");
     }
     $("wardrobe-seasons-options").replaceChildren();
     $("closet-list").replaceChildren();
@@ -129,38 +129,22 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
     if (user.id !== expectedId) { changedAccount(); return false; }
     return true;
   }
-  function selectExisting(id, value) {
-    const select = $(id);
-    select.querySelectorAll("option[data-existing]").forEach((node) => node.remove());
-    if (value && ![...select.options].some((option) => option.value === value)) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value + " (기존)";
-      option.dataset.existing = "true";
-      select.append(option);
-    }
-    select.value = value || "";
-  }
   function fillEditor(item) {
-    selectExisting("wardrobe-category", item?.category || "");
-    selectExisting("wardrobe-fit", item?.fit || "");
+    fillSelect($("wardrobe-category"), item?.category, CATEGORY_OPTIONS);
+    fillSelect($("wardrobe-fit"), item?.fit, FIT_OPTIONS);
     $("wardrobe-type").value = item?.type || "";
     $("wardrobe-color").value = item?.color || "";
     const seasons = item?.seasons || [];
-    const options = [...SEASON_OPTIONS];
-    for (const value of seasons) {
-      if (!options.some(([known]) => known === value)) options.push([value, value + " (기존)"]);
-    }
     const container = $("wardrobe-seasons-options");
     container.replaceChildren();
-    for (const [value, label] of options) {
+    for (const { value, label, checked } of formChoices(SEASON_OPTIONS, seasons)) {
       const wrapper = document.createElement("label");
       wrapper.className = "choice";
       const input = document.createElement("input");
       input.type = "checkbox";
       input.name = "seasons";
       input.value = value;
-      input.checked = seasons.includes(value);
+      input.checked = checked;
       const text = document.createElement("span");
       text.className = "choice-label";
       text.textContent = label;
@@ -174,11 +158,11 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
     const checked = [...$("wardrobe-seasons-options").querySelectorAll("input:checked")].map((input) => input.value);
     const original = currentItem?.seasons || [];
     return validateWardrobeInput({
-      category: $("wardrobe-category").value,
+      category: selectedValue($("wardrobe-category")),
       type: $("wardrobe-type").value,
       color: $("wardrobe-color").value,
-      fit: $("wardrobe-fit").value,
-      seasons: [...original.filter((value) => checked.includes(value)), ...checked.filter((value) => !original.includes(value))],
+      fit: selectedValue($("wardrobe-fit")),
+      seasons: retainedValues(SEASON_OPTIONS, original, checked),
     });
   }
   function showValidation(error) {
