@@ -61,11 +61,7 @@ function link(href, text) {
   return a;
 }
 
-export function createImageSearchAssist(item, { cause = "not_found", style = "" } = {}) {
-  const guide = node("section", "cm-image-search-assist");
-  guide.setAttribute("aria-label", `${item.name} 검색 안내`);
-  const title = node("p", "cm-image-assist-heading", "사진 대신 추천 의류 정보를 확인해 주세요");
-  const notice = node("p", "cm-image-assist-description", explanation(cause, item));
+export function createGarmentDetails(item, style) {
   const details = node("dl", "cm-image-assist-details");
   const attributes = [
     ["의류 이름", item.name],
@@ -78,6 +74,14 @@ export function createImageSearchAssist(item, { cause = "not_found", style = "" 
   for (const [label, value] of attributes) {
     details.append(node("dt", "", label), node("dd", "", value));
   }
+  return details;
+}
+
+export function createImageSearchAssist(item, details, cause = "not_found") {
+  const guide = node("section", "cm-image-search-assist");
+  guide.setAttribute("aria-label", `${item.name} 검색 안내`);
+  const title = node("p", "cm-image-assist-heading", "사진 대신 추천 의류 정보를 확인해 주세요");
+  const notice = node("p", "cm-image-assist-description", explanation(cause, item));
   const query = manualSearchQuery(item);
   const searchHeader = node("p", "cm-image-search-label", "직접 검색할 때 사용할 검색어");
   const searchText = node("code", "cm-image-search-query", query);

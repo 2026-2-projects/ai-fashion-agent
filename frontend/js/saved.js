@@ -1,7 +1,7 @@
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
 import { isPlausibleProductImage } from "./product-image-check.js";
-import { createImageSearchAssist } from "./image-search-assist.js";
+import { createGarmentDetails, createImageSearchAssist } from "./image-search-assist.js";
 import { loadRecommendationSnapshot } from "./recommendation-snapshot.js";
 // CLOMORI_IMAGE_LAYOUT_PARITY_V5
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
@@ -129,6 +129,10 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
     return record;
   }
   function renderImage(item, style) {
+    const details = createGarmentDetails(item, style);
+    const caption = element("figcaption", "look-image-meta");
+    if (item.origin === "google_shopping") caption.append(details);
+    else caption.append(element("p", "", SLOT_LABELS[item.slot]), element("p", "", item.name));
     const figure = element("figure", "look-image-card"), frame = element("div", "look-image-frame");
     const placeholder = element("p", "look-image-placeholder", item.status === "not_found" && item.origin === "wardrobe"
       ? "등록된 사진 없음" : IMAGE_STATUS_LABELS[item.status]);
@@ -149,13 +153,11 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
         image.hidden = true; placeholder.hidden = false; placeholder.textContent = "사진을 표시하지 못했어요.";
         figure.classList.add("cm-image-absent");
         if (!caption.querySelector(".cm-image-search-assist")) {
-          caption.append(createImageSearchAssist(item, { cause: "load_error", style }));
+          caption.append(createImageSearchAssist(item, details, "load_error"));
         }
       });
       image.src = item.image.url; frame.append(image);
     }
-    const caption = element("figcaption", "look-image-meta");
-    caption.append(element("p", "", SLOT_LABELS[item.slot]), element("p", "", item.name));
     if (mismatched) {
       caption.append(element("p", "", "상품명 불일치 · 이 이미지는 표시하지 않습니다."));
     } else if (item.image) {
@@ -168,7 +170,7 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
       } else if (item.image.source_name) caption.append(element("p", "", item.image.source_name));
     }
     if (item.status !== "found" || mismatched) {
-      caption.append(createImageSearchAssist(item, {cause: mismatched ? "mismatch" : "not_found", style}));
+      caption.append(createImageSearchAssist(item, details, mismatched ? "mismatch" : "not_found"));
     }
     figure.append(frame, caption); return figure;
   }

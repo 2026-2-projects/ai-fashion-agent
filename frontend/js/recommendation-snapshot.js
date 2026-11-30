@@ -68,11 +68,13 @@ export function loadRecommendationSnapshot(ownerId) {
     const result = validateRecommendation(cached.result);
     const images = new Map();
     if (!Array.isArray(cached.images) || cached.images.length > 5) throw Error("Invalid cached image records");
+    if (new Set(cached.images.map(entry => entry.lookId)).size !== cached.images.length) throw Error("Duplicate look id");
     for (const entry of cached.images) {
-      if (!Number.isInteger(entry.lookId) || images.has(entry.lookId)) throw Error("Duplicate look id");
       const look = result.looks.find(x => x.look_id === entry.lookId);
       if (!look) throw Error("Unknown look");
       validateLookImages(entry.data, result.recommendation_id, look);
+      // A reload after enabling shopping search must allow the user to request photos again.
+      if (entry.data.items.some(item => item.status === "provider_disabled")) continue;
       images.set(entry.lookId, { phase: "ready", expanded: entry.expanded === true,
         data: entry.data, error: "" });
     }
