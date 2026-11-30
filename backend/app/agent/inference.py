@@ -1,10 +1,10 @@
 """공유 규칙 기반 Tool 계획과 교체 가능한 Agent 추론 인터페이스."""
 
-import re
 from collections.abc import Mapping
 from itertools import islice, product
 from typing import Any, Protocol
 
+from app.agent.calendar_input import calendar_date
 from app.agent.clarification import mentioned_schedule
 from app.agent.contracts import (
     AgentDraft,
@@ -18,7 +18,6 @@ from app.agent.contracts import (
 )
 from app.agent.weather_input import weather_arguments
 
-DATE_PATTERN = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 WARDROBE_ONLY_KEYWORDS = ("내 옷만", "옷장에서만", "보유한 옷만", "가지고 있는 옷만")
 
 
@@ -56,35 +55,24 @@ class InferenceEngine(Protocol):
 class RuleBasedToolPlanner:
     """Mock과 Qwen이 함께 사용하는 기존 Tool 선택 규칙."""
 
-    calendar_keywords = ("일정", "캘린더", "calendar")
-
     def plan(self, request: AgentRecommendationRequest) -> AgentPlan:
-        message = request.message.lower()
-        date_value = request.date or self._extract(DATE_PATTERN, request.message)
         # 통합 5 LOOK의 4~5번 슬롯에는 옷장 정보가 반드시 필요하다.
         calls = [ToolCall(name="get_user_context"), ToolCall(name="get_wardrobe")]
 
-        if self._contains(message, self.calendar_keywords):
-            calls.append(ToolCall(name="get_calendar_events", arguments={"date": date_value}))
         place, date, time = mentioned_schedule(request.message)
+        visit_date = request.date or date
+        event_date = calendar_date(request.message, visit_date)
+        if event_date is not None:
+            calls.append(ToolCall(name="get_calendar_events", arguments={"date": event_date}))
         weather = weather_arguments(
             request,
             place=request.place or place,
-            date=request.date or date,
+            date=visit_date,
             time=request.time or time,
         )
         if weather is not None:
             calls.append(ToolCall(name="get_weather", arguments=weather))
         return AgentPlan(calls=calls)
-
-    @staticmethod
-    def _extract(pattern: re.Pattern[str], value: str) -> str | None:
-        match = pattern.search(value)
-        return match.group(0) if match else None
-
-    @staticmethod
-    def _contains(message: str, keywords: tuple[str, ...]) -> bool:
-        return any(keyword in message for keyword in keywords)
 
 
 class MockInferenceEngine(RuleBasedToolPlanner):

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 
+from app.agent.calendar_input import MissingCalendarDate
 from app.agent.contracts import AgentRecommendationRequest
 from app.agent.errors import (
     InferenceConfigurationError,
@@ -23,7 +24,6 @@ from app.agent.service import AgentResultError, AgentService
 from app.agent.settings import QwenSettings, load_qwen_settings
 from app.agent.tool_registry import (
     NoArguments,
-    ToolArgumentError,
     ToolDefinition,
     ToolRegistry,
     ToolRuntime,
@@ -240,11 +240,11 @@ def test_qwen_plans_with_existing_rules_without_network(payload):
     assert engine_for(forbidden).plan(payload) == MockInferenceEngine().plan(payload)
 
 
-def test_invalid_tool_arguments_fail_before_model_call():
+def test_missing_calendar_date_fails_before_model_call():
     engine = engine_for(lambda _: pytest.fail("Tool validation must run before inference"))
-    with pytest.raises(ToolArgumentError):
+    with pytest.raises(MissingCalendarDate):
         AgentService(engine, default_tool_registry()).recommend(
-            AgentRecommendationRequest(message="일정 코디"),
+            AgentRecommendationRequest(message="일정 참고해서 코디 추천해줘"),
             ToolRuntime(db=None, user_id=1),
         )
 

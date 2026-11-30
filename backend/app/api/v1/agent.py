@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agent.calendar_input import MissingCalendarDate
 from app.agent.cancellation import ClientDisconnected, RecommendationScope, current_scope
 from app.agent.clarification import (
     ClarificationPolicy,
@@ -226,7 +227,7 @@ def _recommend_and_save(
         raise HTTPException(status_code=502, detail=str(exc)) from None
     except InferenceInputError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    except MissingWeatherFields as exc:
+    except (MissingCalendarDate, MissingWeatherFields) as exc:
         raise HTTPException(status_code=422, detail=exc.detail()) from exc
     except ToolArgumentError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -293,7 +294,7 @@ def clarify_before_recommendation(
     # ``user`` forces current-session validation; no chat text or answers are persisted.
     try:
         return policy.inspect(payload)
-    except MissingWeatherFields as exc:
+    except (MissingCalendarDate, MissingWeatherFields) as exc:
         raise HTTPException(status_code=422, detail=exc.detail()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.agent.calendar_input import calendar_date
 from app.agent.contracts import AgentRecommendationRequest
 from app.agent.weather_input import weather_arguments
 
@@ -284,8 +285,8 @@ class RuleBasedClarificationPolicy:
             _has_occasion(base_message) or "occasion" in answers
         )
 
-        # Explicit weather requests require a usable schedule even when optional
-        # follow-up questions were skipped. Natural text and confirmed answers count.
+        # Validate the schedule after applying natural text and conflict choices, even on skip.
+        calendar_date(base_message, chosen_date)
         weather_arguments(request, place=place, date=chosen_date, time=chosen_time)
         can_ask = not request.skip and len(request.answers) < _MAX_QUESTIONS
         resolved_message = _append_notes(base_message, notes)

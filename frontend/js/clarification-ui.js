@@ -2,7 +2,7 @@
  * All API decisions are authenticated by the backend. Never persists conversation text.
  * Keeps the original recommendation form listener and API behavior intact.
  */
-import { showMissingWeather, syncWeatherFields } from './recommendation-weather.js';
+import { showMissingVisitFields, syncVisitFields } from './recommendation-visit.js';
 import { normalize24Hour } from './clomori-v2.js';
 
 const API_ROOT = '/api/v1';
@@ -217,8 +217,8 @@ export function mountClarificationUI() {
     panel.replaceChildren();
     setMessage('');
     // The next *synchronous* submit belongs to recommendation.js, not this preflight.
-    syncWeatherFields(form);
-    if (showMissingWeather(form) || !form.reportValidity()) return;
+    syncVisitFields(form);
+    if (showMissingVisitFields(form) || !form.reportValidity()) return;
     bypassNext = true;
     try {
       // Dispatch synchronously to the already installed recommendation.js listener.
@@ -266,7 +266,7 @@ export function mountClarificationUI() {
       }
     } catch (error) {
       if (run !== epoch || error?.name === 'AbortError') return;
-      if (error.status === 422 && error.detail && showMissingWeather(form, error.detail)) {
+      if (error.status === 422 && error.detail && showMissingVisitFields(form, error.detail)) {
         reset();
         return;
       }
@@ -289,7 +289,7 @@ export function mountClarificationUI() {
       setMessage('어떤 코디가 필요한지 입력해 주세요.', true);
       return;
     }
-    if (showMissingWeather(form)) { reset(); return; }
+    if (showMissingVisitFields(form)) { reset(); return; }
     if (question && original && sameRequest(original, payload)) {
       renderQuestion();
       setMessage('추가 질문에 답하거나 ‘그냥 추천받기’를 선택해 주세요.');

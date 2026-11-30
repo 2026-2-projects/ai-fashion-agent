@@ -55,6 +55,40 @@ def test_five_look_request_always_fetches_wardrobe_even_without_keyword():
     assert [call.name for call in plan.calls] == ["get_user_context", "get_wardrobe"]
 
 
+@pytest.mark.parametrize("message", [
+    "선택한 날짜의 일정을 참고해서 코디 추천해줘.",
+    "내일 일정 보고 코디 추천해줘",
+    "내일 일정에 맞게 날씨까지 보고 코디 추천해줘",
+    "Google 캘린더를 확인해줘",
+    "날씨와 일정에 맞춰 발표회에 입을 차분한 코디를 추천해줘",
+])
+def test_calendar_requested_with_date_uses_calendar(message):
+    request = AgentRecommendationRequest(message=message, date="2026-12-01")
+    calls = MockInferenceEngine().plan(request).calls
+    assert calls[-1] == ToolCall(name="get_calendar_events", arguments={"date": "2026-12-01"})
+
+
+@pytest.mark.parametrize("message", [
+    "바쁜 일정에 입을 옷",
+    "빠듯한 일정에 맞는 신발을 추천해줘",
+    "회의 일정이 있어서 단정한 옷을 입으려고 해",
+    "캘린더를 확인하지 말고 편한 옷으로",
+    "캘린더 참고는 하지 말고 옷만 추천해줘",
+    "일정 보고서 발표할 때 입을 옷",
+    "일정은 빼고 날씨만 반영해줘",
+    "일정 조회 없이 내 옷만으로",
+    "내가 말한 일정에 맞춰 골라줘",
+    "오전엔 미팅, 오후엔 수업이야. 이 일정에 맞춰 옷을 추천해줘",
+])
+def test_calendar_mentions_do_not_access_connected_account(message):
+    request = AgentRecommendationRequest(
+        message=message, place="전주대학교", date="2026-12-01", time="13:00",
+    )
+    assert [call.name for call in MockInferenceEngine().plan(request).calls] == [
+        "get_user_context", "get_wardrobe", "get_weather",
+    ]
+
+
 @pytest.mark.parametrize(("message", "include_weather", "expect_weather"), [
     ("발표하러 가는 코디", None, True),
     ("발표하러 가는 코디", True, True),

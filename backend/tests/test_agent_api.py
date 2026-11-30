@@ -152,6 +152,21 @@ def test_explicit_weather_requires_destination_at_both_endpoints(client, endpoin
     assert "장소" in detail["message"] and "날짜" not in detail["message"]
 
 
+@pytest.mark.parametrize("endpoint", ["clarify", "recommend"])
+def test_calendar_missing_date_returns_field_message_at_both_endpoints(client, endpoint):
+    account = _signup_and_login(client)
+    response = client.post(
+        f"/api/v1/agent/{endpoint}",
+        headers={"X-CSRF-Token": str(account["csrf"])},
+        json={"message": "선택한 날짜의 일정을 참고해서 코디 추천해줘."},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "missing_calendar_date", "fields": ["date"],
+        "message": "참고할 일정의 날짜를 입력해 주세요.",
+    }
+
+
 def test_agent_requires_login_and_csrf(client):
     assert (
         client.post(

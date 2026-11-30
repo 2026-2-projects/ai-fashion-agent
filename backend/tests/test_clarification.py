@@ -8,6 +8,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
+from app.agent.calendar_input import MissingCalendarDate
 from app.agent.clarification import (
     ClarificationAnswer,
     ClarificationRequest,
@@ -178,6 +179,15 @@ def test_skip_keeps_explicit_form_and_goes_ready(rules):
     assert result.decision == "ready"
     assert result.resolved_request.place == "부산"
     assert "장소: 부산" in result.resolved_request.message
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_calendar_request_needs_date_after_resolving_text(rules, skip):
+    with pytest.raises(MissingCalendarDate):
+        rules.inspect(req("일정에 맞춰 코디 추천해줘", skip=skip))
+    result = rules.inspect(req("내일 일정에 맞춰 코디 추천해줘", skip=skip))
+    assert result.resolved_request.date == "2026-11-23"
+    assert rules.inspect(req("바쁜 일정에 입을 옷", skip=skip)).decision == "ready"
 
 
 @pytest.mark.parametrize("skip", [True, False])
