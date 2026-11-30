@@ -121,7 +121,14 @@ body.cm-app #recommendation .recommendation-container {
 #recommendation .recommendation-examples {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-start;margin-top:12px}
 #recommendation .recommendation-example {padding:7px 10px;font-size:12px;min-height:36px;border-radius:3px;background:var(--cm-faint);
   border:1px solid var(--cm-line);color:var(--cm-forest)}
-#recommendation .recommendation-example:hover {background:var(--cm-sage)}
+@media (hover:hover) and (pointer:fine) {
+  #recommendation .recommendation-example:hover {background:var(--cm-sage)}
+}
+@media (any-pointer:coarse) {
+  #recommendation .recommendation-example {
+    min-height:44px;touch-action:manipulation;transition:none;
+  }
+}
 #recommendation .recommendation-example[aria-pressed="true"] {
   background:var(--cm-forest);color:var(--cm-white);border-color:var(--cm-forest);
   box-shadow:inset 0 0 0 1px currentColor;font-weight:700;
