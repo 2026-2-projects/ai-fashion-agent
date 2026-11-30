@@ -4,7 +4,7 @@
 import { validateRecommendation, validateLookImages } from "./recommendation-model.js";
 
 const PREFIX = "clomori:last-recommendation:v1:";
-const SHOPPING_MATCH_VERSION = 2;
+const SHOPPING_MATCH_VERSION = 3;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 160_000;
 const key = ownerId => PREFIX + ownerId;

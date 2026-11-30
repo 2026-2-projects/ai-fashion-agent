@@ -8,6 +8,10 @@ import { SLOT_LABELS } from "./recommendation-model.js";
 const SLOT_QUERY = Object.freeze({
   top: "의류", bottom: "하의", shoes: "", outer: "아우터", accessory: "액세서리",
 });
+const SHOPPING_COLORS = new Map([
+  ["검정", "블랙"], ["검정색", "블랙"], ["검은색", "블랙"],
+  ["흰색", "화이트"], ["흰", "화이트"], ["갈색", "브라운"],
+]);
 const MAX_QUERY_CHARS = 120;
 
 export function manualSearchQuery(item) {
@@ -15,7 +19,10 @@ export function manualSearchQuery(item) {
   // The search phrase is provided as a query string, never as HTML or executable code.
   const name = Array.from(original.trim().replace(/\s+/g, " ")).slice(0, MAX_QUERY_CHARS).join("");
   if (!name) return SLOT_LABELS[item?.slot] || "의류";
-  return [name, SLOT_QUERY[item?.slot] ?? "의류"].filter(Boolean).join(" ");
+  const searchName = item.slot === "top" || item.slot === "shoes"
+    ? name.replace(/[0-9a-zA-Z가-힣]+/g, word => SHOPPING_COLORS.get(word) ?? word)
+    : name;
+  return [searchName, SLOT_QUERY[item.slot] ?? "의류"].filter(Boolean).join(" ");
 }
 
 function node(tag, cls, value) {

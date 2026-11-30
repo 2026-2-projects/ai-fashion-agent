@@ -256,7 +256,31 @@ def test_product_search_accepts_similar_garments_and_rejects_conflicts(
     http = RecordingHttp(lambda *_: shopping_response(title=title))
 
     assert ShoppingImageService("test", http=http).resolve(name, slot).status == expected
-    assert [call[1]["q"] for call in http.calls] == [f"{name} 의류" if slot == "top" else name]
+    assert len(http.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "slot", "query", "title"),
+    [
+        ("검정 스니커즈", "shoes", "블랙 스니커즈", "블랙 캔버스화"),
+        ("검정색 셔츠", "top", "블랙 셔츠 의류", "Black cotton shirt"),
+        ("검은색 스니커즈", "shoes", "블랙 스니커즈", "블랙 스니커즈"),
+        ("흰색 셔츠", "top", "화이트 셔츠 의류", "화이트 커프스 셔츠"),
+        ("흰 셔츠", "top", "화이트 셔츠 의류", "화이트 셔츠"),
+        ("갈색 캔버스화", "shoes", "브라운 캔버스화", "브라운 캔버스화"),
+        ("갈색빛 셔츠", "top", "갈색빛 셔츠 의류", "갈색빛 셔츠"),
+        ("검정 슬랙스", "bottom", "검정 슬랙스 하의", "검정 슬랙스"),
+    ],
+)
+def test_retail_color_query_preserves_compounds_and_other_slots(
+    name: str,
+    slot: str,
+    query: str,
+    title: str,
+) -> None:
+    http = RecordingHttp(lambda *_: shopping_response(title=title))
+    assert ShoppingImageService("test", http=http).resolve(name, slot).title == title
+    assert [call[1]["q"] for call in http.calls] == [query]
 
 
 @pytest.mark.parametrize(

@@ -19,6 +19,14 @@ COUNTRY = "kr"
 LANGUAGE = "ko"
 DEVICE = "desktop"
 TOKEN_PATTERN = re.compile(r"[0-9a-zA-Z가-힣]+")
+SHOPPING_COLOR_NAMES = {
+    "검정": "블랙",
+    "검정색": "블랙",
+    "검은색": "블랙",
+    "흰색": "화이트",
+    "흰": "화이트",
+    "갈색": "브라운",
+}
 
 ImageStatus = Literal[
     "found",
@@ -214,9 +222,14 @@ class ShoppingImageService:
     def _search(self, name: str, slot: str) -> ShoppingImageResult:
         qualifiers = {"top": "의류", "shoes": ""}
         qualifier = qualifiers.get(slot, SLOT_TERMS[slot][0])
+        search_name = name
+        if slot in qualifiers:
+            search_name = TOKEN_PATTERN.sub(
+                lambda token: SHOPPING_COLOR_NAMES.get(token[0], token[0]), name
+            )
         params = {
             "engine": "google_shopping",
-            "q": f"{name} {qualifier}".strip(),
+            "q": f"{search_name} {qualifier}".strip(),
             "gl": COUNTRY,
             "hl": LANGUAGE,
             "device": DEVICE,
