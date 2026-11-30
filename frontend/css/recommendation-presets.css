@@ -14,9 +14,3 @@
   color: var(--cm-white);
   font-weight: 700;
 }
-
-#recommendation .recommendation-example[aria-pressed="true"]::before {
-  content: "✓";
-  content: "✓" / "";
-  margin-inline-end: .35em;
-}
