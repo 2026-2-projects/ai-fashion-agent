@@ -1,6 +1,7 @@
 """Exercise the service's tool → FR prompt → validated result path with synthetic data."""
 
 import json
+from datetime import datetime
 from threading import Event
 from time import monotonic
 from typing import cast
@@ -17,6 +18,7 @@ from app.agent.qwen import QwenInferenceEngine
 from app.agent.service import AgentResultError, AgentService
 from app.agent.settings import QwenSettings
 from app.agent.tool_registry import ToolRuntime, default_tool_registry
+from app.agent.tools import weather as weather_tool
 from app.services.errors import AmbiguousPlaceError, ExternalServiceError, WeatherInputError
 
 ROLES = (
@@ -165,10 +167,41 @@ def test_optional_weather_failure_keeps_calendar_and_outfits(monkeypatch, error)
     )
     looks = [_available(i) for i in (1, 2, 3, 4)] + [_unavailable(5)]
     result, context = _recommend(monkeypatch, request, WARDROBE, looks, weather_lookup=fail)
-    assert len(result.looks) == 5 and result.weather_notice
+    assert len(result.looks) == 5
+    assert result.weather_notice == (
+        "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
+    )
     assert "weather" not in context and "날씨" not in result.context_summary
     assert result.called_tools == ["get_user_context", "get_wardrobe", "get_calendar_events"]
     assert context["calendar_events"] == [EVENT]
+
+
+@pytest.mark.parametrize(("date", "time", "reason"), [
+    ("2026-12-25", "13:00", "단기예보 조회 범위(2026년 12월 3일까지)"),
+    ("2026-11-30", "20:50", "방문 시각이 1시간 넘게 지나"),
+])
+def test_out_of_window_weather_explains_reason_and_skips_external_calls(
+    monkeypatch, date, time, reason
+):
+    now = datetime(2026, 11, 30, 21, 51, tzinfo=weather_tool.KST)
+    monkeypatch.setattr(weather_tool, "_now_kst", lambda: now)
+
+    def unexpected_lookup():
+        pytest.fail("Out-of-window visit should not reach external services")
+
+    monkeypatch.setattr(weather_tool, "KakaoLocalClient", unexpected_lookup)
+    monkeypatch.setattr(weather_tool, "KmaForecastClient", unexpected_lookup)
+    request = AgentRecommendationRequest(
+        message="데일리 코디 추천해줘", place="부산", date=date, time=time,
+    )
+    looks = [_available(i) for i in (1, 2, 3, 4)] + [_unavailable(5)]
+    result, context = _recommend(
+        monkeypatch, request, WARDROBE, looks, weather_lookup=weather_tool.get_weather,
+    )
+
+    assert len(result.looks) == 5
+    assert reason in result.weather_notice
+    assert "weather" not in context and "get_weather" not in result.called_tools
 
 
 def test_slow_weather_allows_outfits_before_lookup_finishes(monkeypatch):

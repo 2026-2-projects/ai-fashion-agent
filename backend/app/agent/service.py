@@ -43,10 +43,7 @@ class AgentService:
         looks = self._validate_wardrobe_looks(draft.looks, tool_results["get_wardrobe"])
         return AgentRecommendationResult(
             called_tools=list(tool_results),
-            weather_notice=(
-                "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
-                if "get_weather" in names and "get_weather" not in tool_results else None
-            ),
+            weather_notice=tool_results.weather_notice,
             context_summary=draft.context_summary,
             looks=looks,
         )

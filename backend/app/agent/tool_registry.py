@@ -17,7 +17,7 @@ from app.agent.tools.calendar import get_calendar_events
 from app.agent.tools.user_context import get_user_context
 from app.agent.tools.wardrobe import get_wardrobe
 from app.agent.tools.weather import get_weather
-from app.services.errors import ForecastUnavailableError, WeatherToolError
+from app.services.errors import ForecastUnavailableError, ForecastWindowError, WeatherToolError
 
 # Slow external requests may outlive the caller. Limit in-flight lookups and never queue more.
 _WEATHER_WORKERS = 4
@@ -101,6 +101,12 @@ class ValidatedToolCall:
     definition: ToolDefinition
 
 
+class ToolResults(dict[ToolName, Any]):
+    """Only successful tool outputs are included in the model's context."""
+
+    weather_notice: str | None = None
+
+
 class ToolRegistry:
     """계획 전체를 먼저 검증한 뒤 Tool을 순서대로 실행한다."""
 
@@ -137,16 +143,19 @@ class ToolRegistry:
             )
         return validated
 
-    def execute(self, plan: AgentPlan, runtime: ToolRuntime) -> dict[ToolName, Any]:
+    def execute(self, plan: AgentPlan, runtime: ToolRuntime) -> ToolResults:
         calls = self.validate_plan(plan)
-        results: dict[ToolName, Any] = {}
+        results = ToolResults()
         for call in calls:
             try:
                 results[call.name] = call.definition.handler(runtime, call.arguments)
-            except WeatherToolError:
+            except WeatherToolError as exc:
                 if call.name != "get_weather":
                     raise
-                # The service adds a notice for an attempted lookup with no result.
+                results.weather_notice = (
+                    exc.recommendation_notice if isinstance(exc, ForecastWindowError)
+                    else "목적지의 방문 시간대 예보를 확인할 수 없어 날씨를 제외하고 추천했어요."
+                )
         return results
 
 

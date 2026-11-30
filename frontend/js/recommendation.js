@@ -1,3 +1,4 @@
+import { mountClarificationUI } from "./clarification-ui.js";
 import { isMissingVisitDetail, showMissingVisitFields, syncVisitFields } from "./recommendation-visit.js";
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js";
@@ -50,6 +51,11 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   function readForm() {
     const draft = Object.fromEntries(Object.entries(fields).map(([key, id]) => [key, $(id).value]));
     draft.include_weather = includeWeather.checked;
+    const previous = memory?.draft;
+    if (memory?.ownerId === ownerId && previous?.confirmedMessage
+        && Object.keys(draft).every(key => draft[key] === previous[key])) {
+      draft.confirmedMessage = previous.confirmedMessage;
+    }
     return draft;
   }
   function fillForm(data) {
@@ -88,6 +94,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     interactions.refreshControls();
   }
   function reset() {
+    resetClarification();
     pendingRecommendation?.abort();
     pendingRecommendation = null;
     rememberDraft();
@@ -385,19 +392,20 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     }
   }
 
-  async function generate(event) {
-    event.preventDefault();
+  async function generate(resolved) {
     if (locked() || ownerId === null || showMissingVisitFields(form)) return;
     let payload;
     const draft = readForm();
-    try { payload = buildRecommendationRequest(draft); }
+    try { payload = buildRecommendationRequest(resolved); }
     catch (error) {
       message(error.message);
       if (fields[error.field]) $(fields[error.field]).focus();
       return;
     }
     const ticket = epoch, expectedId = ownerId;
+    if (payload.message !== draft.message.trim()) draft.confirmedMessage = payload.message;
     memory.draft = draft;
+    persist();
     busy = true; operation = "recommend";
     message();
     refreshControls();
@@ -487,8 +495,17 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     }
   }
 
-  form.addEventListener("submit", (event) => { void generate(event); });
+  const resetClarification = mountClarificationUI(form, {
+    isCurrentOwner(id) {
+      if (!active || !ready || ownerId === null) return false;
+      if (ownerId !== id) { changedAccount(); return false; }
+      return true;
+    },
+    getConfirmedMessage: () => readForm().confirmedMessage,
+    onReady: generate,
+  });
   form.addEventListener("input", () => { syncVisitFields(form); rememberDraft(); });
+  form.addEventListener("change", rememberDraft);
   $("recommendation-retry").addEventListener("click", () => {
     if (!busy && !isBlocked()) void open();
   });

@@ -5,6 +5,15 @@ import { validateRecommendation, validateLookImages } from "./recommendation-mod
 
 const PREFIX = "clomori:last-recommendation:v1:";
 const SHOPPING_MATCH_VERSION = 3;
+const CONFIRMATION_MARKER = "\n[사용자가 확정한 정보 — 앞선 문장보다 우선] ";
+const CONFIRMATION_LABEL = /^(?:장소|날짜|시간|여행·활동 지역|행사 종류): [^\s]/u;
+
+function isConfirmedMessage(original, resolved) {
+  if (!original || typeof resolved !== "string" || Array.from(resolved).length > 1000) return false;
+  const prefix = original.trim() + CONFIRMATION_MARKER;
+  return resolved.startsWith(prefix) && CONFIRMATION_LABEL.test(resolved.slice(prefix.length));
+}
+
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 160_000;
 const key = ownerId => PREFIX + ownerId;
@@ -45,9 +54,12 @@ export function saveRecommendationSnapshot(ownerId, memory) {
     const draft = { include_weather: memory.draft?.include_weather !== false };
     for (const field of ["message", "place", "date", "time"]) {
       const value = result ? memory.draft?.[field] : "";
-      draft[field] = typeof value === "string" ? value.slice(0, field === "message" ? 1000 : 100) : "";
+      draft[field] = typeof value === "string" ? Array.from(value).slice(0, field === "message" ? 1000 : 100).join("") : "";
     }
-    const value = JSON.stringify({ v: 1, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, images });
+    if (result && isConfirmedMessage(draft.message, memory.draft?.confirmedMessage)) {
+      draft.confirmedMessage = memory.draft.confirmedMessage;
+    }
+    const value = JSON.stringify({ v: 2, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, images });
     if (value.length > MAX_BYTES) return false;
     s.setItem(key(ownerId), value);
     return true;
@@ -62,7 +74,7 @@ export function loadRecommendationSnapshot(ownerId) {
     const raw = s.getItem(key(ownerId));
     if (!raw || raw.length > MAX_BYTES) return null;
     const cached = JSON.parse(raw);
-    if (cached.v !== 1 || cached.ownerId !== ownerId || !Number.isFinite(cached.at)
+    if (![1, 2].includes(cached.v) || cached.ownerId !== ownerId || !Number.isFinite(cached.at)
         || cached.at > Date.now() + 60_000 || Date.now() - cached.at > TTL_MS) {
       clearRecommendationSnapshot(ownerId);
       return null;
@@ -85,7 +97,18 @@ export function loadRecommendationSnapshot(ownerId) {
     const draft = { include_weather: cached.draft?.include_weather !== false };
     for (const field of ["message", "place", "date", "time"]) {
       if (typeof cached.draft?.[field] !== "string") throw Error("Invalid draft");
-      draft[field] = cached.draft[field].slice(0, field === "message" ? 1000 : 100);
+      draft[field] = Array.from(cached.draft[field]).slice(0, field === "message" ? 1000 : 100).join("");
+    }
+    if (cached.v === 1) {
+      // Older releases wrote this exact server-generated suffix into the visible field.
+      const markerAt = draft.message.indexOf(CONFIRMATION_MARKER);
+      const original = markerAt > 0 ? draft.message.slice(0, markerAt) : "";
+      if (isConfirmedMessage(original, draft.message)) {
+        draft.confirmedMessage = draft.message;
+        draft.message = original;
+      }
+    } else if (isConfirmedMessage(draft.message, cached.draft.confirmedMessage)) {
+      draft.confirmedMessage = cached.draft.confirmedMessage;
     }
     return { ownerId, draft, result, images };
   } catch {

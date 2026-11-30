@@ -1,6 +1,6 @@
 /** CLOMORI clarification preflight: optional high-value questions before 5 LOOK generation.
  * All API decisions are authenticated by the backend. Never persists conversation text.
- * Keeps the original recommendation form listener and API behavior intact.
+ * The recommendation controller owns the account-scoped draft and submits the resolved request.
  */
 import { showMissingVisitFields, syncVisitFields } from './recommendation-visit.js';
 import { normalize24Hour } from './clomori-v2.js';
@@ -69,17 +69,12 @@ async function apiRequest(path, options = {}, signal) {
   return payload;
 }
 
-export function mountClarificationUI() {
-  const form = document.getElementById('recommendation-form');
-  if (!form || form.dataset.cmClarifyMounted === 'true') return;
-  form.dataset.cmClarifyMounted = 'true';
-
+export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage, onReady }) {
   let original = null;
   let answers = [];
   let question = null;
   let ownerId = null;
   let busy = false;
-  let bypassNext = false;
   let epoch = 0;
   let controller = null;
   const panel = element('section', 'cm-clarify-panel');
@@ -102,7 +97,6 @@ export function mountClarificationUI() {
     answers = [];
     question = null;
     ownerId = null;
-    bypassNext = false;
     panel.hidden = true;
     panel.replaceChildren();
     message.textContent = '';
@@ -205,8 +199,6 @@ export function mountClarificationUI() {
   function useRecommendation(resolved) {
     const { fields } = readForm(form);
     if (!fields.messageField) { setMessage('추천 입력창을 찾지 못했어요.', true); return; }
-    // Re-use existing submission logic; do not create a second recommendation API call.
-    fields.messageField.value = resolved.message;
     if (fields.place && resolved.place !== undefined) fields.place.value = resolved.place || '';
     if (fields.date && resolved.date !== undefined) fields.date.value = resolved.date || '';
     if (fields.time && resolved.time !== undefined) fields.time.value = resolved.time || '';
@@ -216,17 +208,9 @@ export function mountClarificationUI() {
     panel.hidden = true;
     panel.replaceChildren();
     setMessage('');
-    // The next *synchronous* submit belongs to recommendation.js, not this preflight.
     syncVisitFields(form);
     if (showMissingVisitFields(form) || !form.reportValidity()) return;
-    bypassNext = true;
-    try {
-      // Dispatch synchronously to the already installed recommendation.js listener.
-      // This avoids an extra native form navigation if the browser suppresses a
-      // second requestSubmit during a cancelled submit event.
-      const submitter = form.querySelector('button[type="submit"], input[type="submit"]');
-      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }));
-    } finally { bypassNext = false; }
+    onReady(resolved);
   }
 
   async function askServer(payload, candidateAnswers, skip) {
@@ -240,12 +224,19 @@ export function mountClarificationUI() {
       const auth = await apiRequest('/auth/me', { method: 'GET' }, controller.signal);
       if (run !== epoch) return;
       if (!Number.isInteger(auth.id) || !auth.csrf_token) throw new Error('로그인을 다시 확인해 주세요.');
+      if (!isCurrentOwner(auth.id)) return;
       if (ownerId !== null && ownerId !== auth.id) {
         reset();
         setMessage('계정이 변경되어 이전 질문을 초기화했어요. 다시 요청해 주세요.', true);
         return;
       }
       ownerId = auth.id;
+      if (!sameRequest(payload, readForm(form).payload)) { reset(); return; }
+      const confirmedMessage = getConfirmedMessage();
+      if (confirmedMessage && !candidateAnswers.length && !skip) {
+        useRecommendation({ ...payload, message: confirmedMessage });
+        return;
+      }
       const decision = await apiRequest('/agent/clarify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': auth.csrf_token },
@@ -276,13 +267,8 @@ export function mountClarificationUI() {
     }
   }
 
-  // Capturing before the pre-existing recommendation.js submit listener keeps its
-  // authentication, loading states, snapshot restoration, and 5 LOOK rendering.
-  document.addEventListener('submit', function intercept(event) {
-    if (event.target !== form) return;
-    if (bypassNext) return;
+  form.addEventListener('submit', event => {
     event.preventDefault();
-    event.stopImmediatePropagation();
     if (busy) return;
     const { fields, payload } = readForm(form);
     if (!fields.messageField || !payload.message) {
@@ -300,7 +286,7 @@ export function mountClarificationUI() {
     question = null;
     panel.hidden = true;
     void askServer(original, [], false);
-  }, true);
+  });
 
   // An edited form field invalidates questions derived from the earlier values.
   // This also aborts a request in flight rather than applying a stale reply.
@@ -321,13 +307,5 @@ export function mountClarificationUI() {
   form.addEventListener('input', invalidateOnEdit);
   form.addEventListener('change', invalidateOnEdit);
 
-  // Do not expose a previous user's pending answers after leaving the protected page.
-  window.addEventListener('hashchange', () => {
-    if (location.hash !== '#recommendation') reset();
-  });
-}
-
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountClarificationUI, { once: true });
-  else mountClarificationUI();
+  return reset;
 }

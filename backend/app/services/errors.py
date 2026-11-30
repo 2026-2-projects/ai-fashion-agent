@@ -9,6 +9,14 @@ class WeatherInputError(WeatherToolError):
     """날짜, 시간 또는 장소 입력이 유효하지 않음."""
 
 
+class ForecastWindowError(WeatherInputError):
+    """방문 시각이 단기예보 조회 범위를 벗어남."""
+
+    def __init__(self, message: str, recommendation_notice: str) -> None:
+        super().__init__(message)
+        self.recommendation_notice = recommendation_notice
+
+
 class ServiceConfigurationError(WeatherToolError):
     """외부 서비스 환경변수가 준비되지 않음."""
 

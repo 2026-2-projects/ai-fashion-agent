@@ -2,12 +2,12 @@
 
 from datetime import datetime, timedelta
 
-from app.services.errors import WeatherInputError
+from app.services.errors import ForecastWindowError, WeatherInputError
 from app.services.location import KakaoLocalClient
 from app.services.weather import KST, KmaForecastClient, latitude_longitude_to_grid
 
 MAX_FORECAST_DAYS = 3
-PAST_TOLERANCE = timedelta(hours=1)
+PAST_TOLERANCE_HOURS = 1
 
 
 def _now_kst() -> datetime:
@@ -20,10 +20,19 @@ def _parse_target(date: str, time: str, now: datetime) -> datetime:
     except ValueError:
         raise WeatherInputError("날짜는 YYYY-MM-DD, 시간은 HH:MM 형식으로 입력해 주세요.") from None
 
-    if target < now - PAST_TOLERANCE:
-        raise WeatherInputError("과거 날씨는 단기예보 Tool에서 조회할 수 없습니다.")
-    if target.date() > now.date() + timedelta(days=MAX_FORECAST_DAYS):
-        raise WeatherInputError("요청 날짜는 단기예보 제공 범위 밖입니다.")
+    if target < now - timedelta(hours=PAST_TOLERANCE_HOURS):
+        raise ForecastWindowError(
+            "과거 날씨는 단기예보 Tool에서 조회할 수 없습니다.",
+            f"방문 시각이 {PAST_TOLERANCE_HOURS}시간 넘게 지나 날씨 없이 추천했어요. "
+            "방문 날짜와 시간을 확인해 주세요.",
+        )
+    last_date = now.date() + timedelta(days=MAX_FORECAST_DAYS)
+    if target.date() > last_date:
+        raise ForecastWindowError(
+            "요청 날짜는 단기예보 제공 범위 밖입니다.",
+            f"방문일이 단기예보 조회 범위({last_date.year}년 {last_date.month}월 "
+            f"{last_date.day}일까지)를 벗어나 날씨 없이 추천했어요.",
+        )
     return target
 
 

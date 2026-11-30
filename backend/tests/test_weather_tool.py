@@ -61,6 +61,20 @@ def test_get_weather_rejects_invalid_or_unsupported_datetime(
         weather_tool.get_weather("전주대학교", date, time)
 
 
+def test_forecast_window_includes_last_minute_of_third_date_and_exactly_one_hour_ago():
+    now = datetime(2026, 11, 30, 21, 51, tzinfo=KST)
+    assert weather_tool._parse_target("2026-12-03", "23:59", now) == datetime(
+        2026, 12, 3, 23, 59, tzinfo=KST
+    )
+    assert weather_tool._parse_target("2026-11-30", "20:51", now) == datetime(
+        2026, 11, 30, 20, 51, tzinfo=KST
+    )
+    with pytest.raises(WeatherInputError, match="요청 날짜는 단기예보 제공 범위 밖입니다"):
+        weather_tool._parse_target("2026-12-04", "00:00", now)
+    with pytest.raises(WeatherInputError, match="과거 날씨는 단기예보 Tool에서 조회할 수 없습니다"):
+        weather_tool._parse_target("2026-11-30", "20:51", now.replace(second=1))
+
+
 def test_ambiguous_place_is_propagated_for_agent_clarification(monkeypatch) -> None:
     class AmbiguousClient:
         def resolve_place(self, query: str):
