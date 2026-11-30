@@ -1,9 +1,5 @@
 /* The controller enables this layout on computers and tablets. All sizes below
    adapt those devices to their available space, including a split-screen window. */
-:root:has(#recommendation.cm-wide-recommendation:not([hidden])) {
-  background-color: var(--cm-cream);
-}
-
 body.cm-app #recommendation.cm-wide-recommendation .recommendation-container {
   display: block;
   width: min(calc(100% - 40px), 760px);

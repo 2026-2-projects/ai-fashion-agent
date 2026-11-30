@@ -7,8 +7,8 @@
   --cm-sage:#dfe7de; --cm-line:#d8dcd5; --cm-muted:#707a72;
   --cm-gold:#cba77a; --cm-dark:#172e26; --cm-faint:#f1f2eb;
   --cm-shadow:0 12px 34px rgba(28,48,38,.055);
+  background:var(--cm-cream);
 }
-html { background:var(--cm-cream) }
 body.cm-app, body.cm-app .page { background:var(--cm-cream); color:var(--cm-ink) }
 body.cm-app { font-family:"Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif; }
 body.cm-app button,body.cm-app input,body.cm-app select,body.cm-app textarea { font-family:inherit }
