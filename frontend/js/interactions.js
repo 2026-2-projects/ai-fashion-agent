@@ -108,14 +108,14 @@ export function createLookInteractions({ captureContext, isBlocked, onBusyChange
       view.controls.push(node); actions.append(node);
       return node;
     }
-    if (!view.savedOnly) {
+    if (view.feedback) {
       button("like", "좋아요", state?.feedback === "like");
       button("dislike", "싫어요", state?.feedback === "dislike");
     }
     const saved = state ? state.saved : view.savedOnly;
     button("save", saved ? "저장 취소" : "코디 저장", saved);
     root.append(actions);
-    if (!view.savedOnly && state?.feedback === "dislike") {
+    if (view.feedback && state?.feedback === "dislike") {
       const draft = reasonDraft(record, view.look.look_id, state);
       const label = element("label", "look-feedback-reason", "어떤 점이 아쉬웠나요? (선택)");
       const select = element("select", "look-feedback-select");
@@ -194,12 +194,12 @@ export function createLookInteractions({ captureContext, isBlocked, onBusyChange
     for (const view of views) if (!recommendationId || view.recommendationId === recommendationId) renderView(view);
     refreshControls();
   }
-  function mount(recommendationId, look, { savedOnly = false } = {}) {
+  function mount(recommendationId, look, { savedOnly = false, feedback = !savedOnly } = {}) {
     const node = element("div", "look-interactions");
     if (look.status !== "available") return node;
     const record = recordFor(recommendationId);
     record.expected.set(look.look_id, look);
-    const view = { recommendationId, look, savedOnly, node, controls: [], retry: null };
+    const view = { recommendationId, look, savedOnly, feedback, node, controls: [], retry: null };
     views.push(view); renderView(view); refreshControls();
     return node;
   }

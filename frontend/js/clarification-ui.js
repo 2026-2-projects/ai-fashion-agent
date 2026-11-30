@@ -69,7 +69,7 @@ async function apiRequest(path, options = {}, signal) {
   return payload;
 }
 
-export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage, onReady }) {
+export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage, onReady, onActivityChange }) {
   let original = null;
   let answers = [];
   let question = null;
@@ -100,6 +100,7 @@ export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage
     panel.hidden = true;
     panel.replaceChildren();
     message.textContent = '';
+    onActivityChange?.(false);
   }
 
   function setMessage(text, isError = false) {
@@ -208,6 +209,7 @@ export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage
     panel.hidden = true;
     panel.replaceChildren();
     setMessage('');
+    onActivityChange?.(false);
     syncVisitFields(form);
     if (showMissingVisitFields(form) || !form.reportValidity()) return;
     onReady(resolved);
@@ -216,6 +218,7 @@ export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage
   async function askServer(payload, candidateAnswers, skip) {
     if (busy) return;
     busy = true;
+    onActivityChange?.(true);
     const run = ++epoch;
     controller?.abort();
     controller = new AbortController();
@@ -263,7 +266,11 @@ export function mountClarificationUI(form, { isCurrentOwner, getConfirmedMessage
       }
       setMessage(error instanceof Error ? error.message : '질문 확인에 실패했어요.', true);
     } finally {
-      if (run === epoch) { busy = false; controller = null; }
+      if (run === epoch) {
+        busy = false;
+        controller = null;
+        onActivityChange?.(Boolean(question));
+      }
     }
   }
 

@@ -23,6 +23,16 @@ function copyExampleUndo(draft) {
   return {};
 }
 
+// The editable form draft can change while the previous result is still on screen.
+// Keep only the visit fields from the request that produced that result.
+function copyResultVisit(visit) {
+  if (!visit || typeof visit !== "object") return null;
+  const place = typeof visit.place === "string" && Array.from(visit.place).length <= 100 ? visit.place.trim() : "";
+  const date = typeof visit.date === "string" && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(visit.date) ? visit.date : "";
+  const time = typeof visit.time === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(visit.time) ? visit.time : "";
+  return place || date || time ? { place, date, time } : null;
+}
+
 const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_BYTES = 160_000;
 const key = ownerId => PREFIX + ownerId;
@@ -68,7 +78,8 @@ export function saveRecommendationSnapshot(ownerId, memory) {
     if (result && isConfirmedMessage(draft.message, memory.draft?.confirmedMessage)) {
       draft.confirmedMessage = memory.draft.confirmedMessage;
     }
-    const value = JSON.stringify({ v: 2, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, images });
+    const resultVisit = result ? copyResultVisit(memory.resultVisit) : null;
+    const value = JSON.stringify({ v: 2, shoppingMatchVersion: SHOPPING_MATCH_VERSION, ownerId, at: Date.now(), draft, result, resultVisit, images });
     if (value.length > MAX_BYTES) return false;
     s.setItem(key(ownerId), value);
     return true;
@@ -119,7 +130,7 @@ export function loadRecommendationSnapshot(ownerId) {
     } else if (isConfirmedMessage(draft.message, cached.draft.confirmedMessage)) {
       draft.confirmedMessage = cached.draft.confirmedMessage;
     }
-    return { ownerId, draft, result, images };
+    return { ownerId, draft, result, resultVisit: result ? copyResultVisit(cached.resultVisit) : null, images };
   } catch {
     clearRecommendationSnapshot(ownerId);
     return null;

@@ -1,8 +1,10 @@
-import { mountClarificationUI } from "./clarification-ui.js?v=8b2039d";
+import { mountClarificationUI } from "./clarification-ui.js?v=look-layout-1";
 import { isMissingVisitDetail, showMissingVisitFields, syncVisitFields } from "./recommendation-visit.js";
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
-import { createLookInteractions } from "./interactions.js";
-import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js?v=8a26197";
+import { createLookInteractions } from "./interactions.js?v=look-layout-1";
+import { createRecommendationLayout } from "./recommendation-layout.js";
+import { createLookBrowser, wardrobePreview, lookItems } from "./recommendation-looks.js";
+import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js?v=look-layout-1";
 import { isPlausibleProductImage } from "./product-image-check.js";
 import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js?v=4e9cfb1";
 // CLOMORI_IMAGE_SEARCH_GUIDE_V4
@@ -15,10 +17,13 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   const $ = (id) => document.getElementById(id);
   const fields = { message: "recommendation-prompt", place: "recommendation-place", date: "recommendation-date", time: "recommendation-time" };
   const form = $("recommendation-form");
+  const page = $("recommendation");
+  const layout = createRecommendationLayout(page);
   const includeWeather = $("recommendation-include-weather");
   const promptField = form.elements.message;
   const exampleButtons = [...form.querySelectorAll(".recommendation-example")];
   let beforeExample = null;
+  let clarifying = false;
   let epoch = 0, active = false, ownerId = null, busy = false, ready = false, operation = "";
   // CLOMORI_RECOMMENDATION_FIXES_V3
   // Session-only, account-scoped snapshot: validated before a reload restores it.
@@ -32,8 +37,12 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       return { ownerId: expectedId, live: () => live(ticket),
         verify: () => verifyOwner(ticket, expectedId), expire, ownerChanged: changedAccount };
     },
-    isBlocked: () => busy || isBlocked() || !ready || !active,
+    isBlocked: () => busy || clarifying || isBlocked() || !ready || !active,
     onBusyChange: () => refreshControls(),
+  });
+  const lookBrowser = createLookBrowser({
+    page, grid: $("recommendation-grid"), interactions, imageRecord, showImages, renderResults, controls,
+    onOpen: () => layout.closeEditor(),
   });
 
   function live(ticket, expectedId) {
@@ -90,6 +99,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
   }
   function refreshControls() {
     const disabled = locked();
+    layout.setLocked?.(disabled);
     $("recommendation-fields").disabled = disabled;
     $("recommendation-submit").disabled = disabled;
     $("recommendation-submit").textContent = busy && operation === "recommend" ? "코디 추천 중…" : "AI 코디 추천받기";
@@ -101,13 +111,15 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     $("recommendation-retry").hidden = !active || ready || busy;
     $("recommendation-retry").disabled = busy || isBlocked();
     for (const item of controls.values()) {
-      item.toggle.disabled = disabled;
-      if (item.retry) item.retry.disabled = disabled;
+      item.toggle.disabled = disabled || clarifying;
+      if (item.retry) item.retry.disabled = disabled || clarifying;
     }
     for (const button of exampleButtons) button.disabled = disabled;
     interactions.refreshControls();
   }
   function reset() {
+    lookBrowser.reset();
+    layout.reset();
     resetClarification();
     pendingRecommendation?.abort();
     pendingRecommendation = null;
@@ -169,7 +181,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     const pending = unverified;
     if (pending.kind === "recommend") {
       interactions.reset();
-      memory = { ownerId, draft: pending.draft, result: pending.result, images: new Map() };
+      memory = { ownerId, draft: pending.draft, result: pending.result, resultVisit: pending.resultVisit, images: new Map() };
     } else if (memory?.result?.recommendation_id === pending.recommendationId) {
       const record = memory.images.get(pending.lookId);
       if (record) {
@@ -258,8 +270,10 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     controls.clear();
     interactions.beginRender();
     const grid = $("recommendation-grid");
-    grid.replaceChildren();
     if (!ready || !memory?.result || memory.ownerId !== ownerId) {
+      grid.replaceChildren();
+      lookBrowser.reset();
+      layout.setResult(null);
       $("recommendation-results").hidden = true;
       $("recommendation-response").hidden = true;
       return;
@@ -272,6 +286,13 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     weatherNotice.hidden = !result.weather_notice;
     $("recommendation-response").textContent = "조회한 정보: " + result.called_tools.map(name => TOOL_LABELS[name]).join(" · ");
     $("recommendation-response").hidden = false;
+    layout.setResult(result, memory.resultVisit);
+    if (layout.wide) {
+      lookBrowser.render(result);
+      refreshControls();
+      return;
+    }
+    grid.replaceChildren();
     for (const look of result.looks) {
       const card = element("article", "look-card");
       card.dataset.lookId = String(look.look_id);
@@ -280,45 +301,11 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       header.append(element("h3", "look-number", "LOOK " + look.look_id),
         element("p", "look-role", LOOK_ROLE_LABELS[look.role]));
       card.append(header, element("p", "look-style", look.style || "추천 가능한 조합이 없어요"));
-      /* CLOMORI V2: visual preview from validated, first-party wardrobe images only. */
       card.dataset.role = look.role;
       if (look.status === "available") {
-        const preview = element("div", "cm-look-visual");
-        const isWardrobe = look.role === "wardrobe_best" || look.role === "wardrobe_alternative";
-        if (isWardrobe) {
-          for (const item of look.items) {
-            const url = safeWardrobeImageUrl(item.image_url, item.item_id);
-            if (!url) continue;
-            const image = document.createElement("img");
-            image.src = url;
-            image.alt = item.name;
-            image.loading = look.role === "wardrobe_best" ? "eager" : "lazy";
-            image.addEventListener("error", () => {
-              image.hidden = true;
-              preview.dataset.missing = "true";
-            });
-            preview.append(image);
-          }
-        }
-        // LOOK 1–3 are text-first until an actual external image has been resolved.
-        // Do not generate a fake shirt/trousers illustration.
-        if (isWardrobe) {
-          if (preview.querySelector("img")) {
-            preview.append(element("span", "cm-visual-caption", "MY WARDROBE"));
-          } else {
-            preview.append(element("p", "cm-wardrobe-empty", "등록된 옷장 사진이 없어요."));
-          }
-          card.insertBefore(preview, card.firstChild);
-        }
-      }
-      if (look.status === "available") {
-        const items = element("ul", "look-items");
-        for (const item of look.items) {
-          const row = element("li", "look-item");
-          row.append(element("span", "look-slot", SLOT_LABELS[item.slot]), element("span", "look-item-name", item.name));
-          items.append(row);
-        }
-        card.append(items);
+        const preview = wardrobePreview(look);
+        if (preview) card.insertBefore(preview, card.firstChild);
+        card.append(lookItems(look));
       }
       card.append(element("p", "look-reason", look.reason));
       if (look.status === "available") {
@@ -432,7 +419,8 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
         method: "POST", body: payload, timeoutMs: 90000, signal: controller.signal,
       }));
       if (!requestIsCurrent(ticket, expectedId)) return;
-      unverified = { kind: "recommend", ownerId: expectedId, result, draft };
+      const { place = "", date = "", time = "" } = payload;
+      unverified = { kind: "recommend", ownerId: expectedId, result, draft, resultVisit: { place, date, time } };
       if (!await verifyOwner(ticket, expectedId)) return;
       acceptUnverified();
       generated = true;
@@ -504,12 +492,16 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
       if (live(ticket)) {
         busy = false; operation = "";
         renderResults(); refreshControls();
-        if (ready) controls.get(lookId)?.toggle.focus({ preventScroll: true });
+        if (ready && !layout.wide) controls.get(lookId)?.toggle.focus({ preventScroll: true });
       }
     }
   }
 
   const resetClarification = mountClarificationUI(form, {
+    onActivityChange: layout.wide ? (activeQuestion) => {
+      clarifying = activeQuestion;
+      refreshControls();
+    } : undefined,
     isCurrentOwner(id) {
       if (!active || !ready || ownerId === null) return false;
       if (ownerId !== id) { changedAccount(); return false; }
@@ -518,6 +510,7 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
     getConfirmedMessage: () => readForm().confirmedMessage,
     onReady: generate,
   });
+  page.addEventListener("recommendation:editor-closed", resetClarification);
   function onFormEdit(event) {
     if (event.target === includeWeather && beforeExample) {
       const weatherExample = form.querySelector('[data-context="weather"]');
