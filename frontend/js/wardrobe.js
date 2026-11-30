@@ -6,6 +6,15 @@ import {
   validateItem, validateWardrobeInput, validatePhotoFile, imageSource, itemTitle, metadataEqual,
 } from "./wardrobe-model.js";
 
+function offersMobileCapture(input) {
+  const agent = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod/i.test(agent)) return true;
+  // iPadOS can request the desktop site and identify itself as a Mac.
+  if (/Macintosh/i.test(agent)) return navigator.maxTouchPoints > 1;
+  // Android tablets in desktop mode can report Linux but retain native file capture.
+  return /Linux/i.test(agent) && "capture" in input && navigator.maxTouchPoints > 0;
+}
+
 // Prepare a camera-sized upload locally, including photos taken in high-resolution mode.
 async function cameraJpeg(file) {
   const image = new Image();
@@ -511,7 +520,9 @@ export function createWardrobeController({ navigate, replaceRoute, onSessionChan
   form.addEventListener("submit", (event) => { event.preventDefault(); void save(); });
   form.addEventListener("input", () => { if (photoRetry && !busy) { photoRetry = false; buttons(); } });
   $("wardrobe-pick-photo").addEventListener("click", () => photo.click());
-  $("wardrobe-take-photo").addEventListener("click", () => camera.click());
+  const takePhoto = $("wardrobe-take-photo");
+  takePhoto.hidden = !offersMobileCapture(camera);
+  takePhoto.addEventListener("click", () => camera.click());
   photo.addEventListener("change", chooseFile);
   camera.addEventListener("change", chooseFile);
   $("wardrobe-clear-file").addEventListener("click", () => {
