@@ -2,7 +2,7 @@ import { getCurrentUser, login, logout, refreshSession, signup } from "./auth.js
 import { createSettingsController } from "./settings.js?v=9b3dc7b";
 import { createWardrobeController } from "./wardrobe.js?v=camera-2";
 import { createCalendarController } from "./calendar.js";
-import { createRecommendationController } from "./recommendation.js?v=preset-toggle-2";
+import { createRecommendationController } from "./recommendation.js";
 import { clearRecommendationSnapshots } from "./recommendation-snapshot.js";
 // CLOMORI_RECOMMENDATION_FIXES_V3
 import { createSavedController } from "./saved.js";

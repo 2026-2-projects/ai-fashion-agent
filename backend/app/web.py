@@ -14,7 +14,7 @@ from app.main import app as api_app
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 
 
-class RevalidatingStaticFiles(StaticFiles):
+class RevalidatingScripts(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         response.headers["Cache-Control"] = "no-cache"
@@ -33,8 +33,8 @@ app = Starlette(
     routes=[
         Route("/", homepage),
         Route("/index.html", homepage),
-        Mount("/css", RevalidatingStaticFiles(directory=FRONTEND / "css")),
-        Mount("/js", RevalidatingStaticFiles(directory=FRONTEND / "js")),
+        Mount("/css", StaticFiles(directory=FRONTEND / "css")),
+        Mount("/js", RevalidatingScripts(directory=FRONTEND / "js")),
         Mount("/assets", StaticFiles(directory=FRONTEND / "assets")),
         Mount("/", app=api_app),
     ]

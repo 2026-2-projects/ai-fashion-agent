@@ -121,14 +121,7 @@ body.cm-app #recommendation .recommendation-container {
 #recommendation .recommendation-examples {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-start;margin-top:12px}
 #recommendation .recommendation-example {padding:7px 10px;font-size:12px;min-height:36px;border-radius:3px;background:var(--cm-faint);
   border:1px solid var(--cm-line);color:var(--cm-forest)}
-@media (hover:hover) and (pointer:fine) {
-  #recommendation .recommendation-example:hover {background:var(--cm-sage)}
-}
-@media (any-pointer:coarse) {
-  #recommendation .recommendation-example {
-    min-height:44px;touch-action:manipulation;transition:none;
-  }
-}
+#recommendation .recommendation-example:hover {background:var(--cm-sage)}
 #recommendation .recommendation-example[aria-pressed="true"] {
   background:var(--cm-forest);color:var(--cm-white);border-color:var(--cm-forest);
   box-shadow:inset 0 0 0 1px currentColor;font-weight:700;
@@ -334,14 +327,6 @@ body.cm-app .data-delete-button {color:#b02620;border-color:#b02620;background:#
   body.cm-app #saved .saved-container {width:min(100% - 32px,1260px)}
   #recommendation .recommendation-container > h1 {font-size:32px}
   #recommendation .recommendation-form {padding:22px 16px}
-  #recommendation .recommendation-examples {
-    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;
-  }
-  #recommendation .recommendation-example {
-    grid-column:auto;min-width:0;min-height:44px;padding:8px 4px;
-    font-size:.875rem;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere;
-    scroll-margin-block-end:calc(78px + env(safe-area-inset-bottom, 0px));
-  }
   #recommendation .recommendation-context-grid {grid-template-columns:1fr 1fr}
   #recommendation .recommendation-context-field:first-child {grid-column:1/-1}
   #recommendation .recommendation-grid {grid-template-columns:1fr}
@@ -373,10 +358,6 @@ body.cm-app .data-delete-button {color:#b02620;border-color:#b02620;background:#
   .cm-mobile-nav a span {font-size:22px;line-height:1;font-family:Georgia,serif}
   .cm-mobile-nav a small {font-size:10px;font-weight:700}
   .cm-mobile-nav a[aria-current="page"] {color:var(--cm-forest);font-weight:800}
-}
-@media (max-width:600px) and (max-height:640px) {
-  #recommendation .recommendation-form {margin-top:12px}
-  #recommendation .recommendation-form textarea {height:15vh;min-height:80px}
 }
 @media (max-width:360px) {
   #recommendation .recommendation-context-grid {grid-template-columns:1fr}
