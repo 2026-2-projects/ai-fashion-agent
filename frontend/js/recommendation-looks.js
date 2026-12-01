@@ -182,7 +182,7 @@ export function createLookBrowser({ page, grid, interactions, imageRecord, showI
     const header = element("header", "look-detail-header");
     header.append(element("span", "look-number", "LOOK " + look.look_id), element("span", "look-role", LOOK_ROLE_LABELS[look.role]),
       element("h3", "look-detail-title", look.style));
-    article.append(back, header, element("p", "look-reason", look.reason));
+    article.append(back, header);
     const record = imageRecord(look.look_id);
     const status = element("p", "look-detail-status");
     status.setAttribute("role", "status");

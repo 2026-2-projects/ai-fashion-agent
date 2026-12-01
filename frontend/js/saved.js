@@ -202,7 +202,7 @@ export function createSavedController({ navigate, onSessionChange, onSessionExpi
           line.append(element("span", "look-slot", SLOT_LABELS[item.slot]), element("span", "look-item-name", item.name));
           list.append(line);
         }
-        card.append(list, element("p", "look-reason", row.look.reason));
+        card.append(list);
       }
       if (row.manageable) {
         const record = imageRecord(row), panelId = "saved-images-" + row.id;

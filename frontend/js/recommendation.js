@@ -3,7 +3,7 @@ import { isMissingVisitDetail, showMissingVisitFields, syncVisitFields } from ".
 import { authenticatedRequest, getCurrentUser, refreshSession } from "./auth.js";
 import { createLookInteractions } from "./interactions.js?v=look-layout-1";
 import { createRecommendationLayout } from "./recommendation-layout.js";
-import { createLookBrowser, wardrobePreview, lookItems } from "./recommendation-looks.js";
+import { createLookBrowser, wardrobePreview, lookItems } from "./recommendation-looks.js?v=look-layout-2";
 import { loadRecommendationSnapshot, saveRecommendationSnapshot, clearRecommendationSnapshot } from "./recommendation-snapshot.js?v=look-layout-1";
 import { isPlausibleProductImage } from "./product-image-check.js";
 import { createGarmentDetails, createImageSearchAssist, createManualSearch } from "./image-search-assist.js?v=4e9cfb1";
@@ -306,9 +306,6 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
         const preview = wardrobePreview(look);
         if (preview) card.insertBefore(preview, card.firstChild);
         card.append(lookItems(look));
-      }
-      card.append(element("p", "look-reason", look.reason));
-      if (look.status === "available") {
         const record = imageRecord(look.look_id);
         // When the wardrobe photo is already visible in this card, avoid the redundant Image View control.
         const wardrobePreviewVisible = look.look_id >= 4
@@ -350,6 +347,8 @@ export function createRecommendationController({ navigate, onSessionChange, onSe
         } else {
           card.append(interactions.mount(result.recommendation_id, look));
         }
+      } else {
+        card.append(element("p", "look-reason", look.reason));
       }
       grid.append(card);
     }
