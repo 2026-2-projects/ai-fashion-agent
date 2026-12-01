@@ -1,9 +1,16 @@
+from datetime import datetime
+
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
+from app.agent.tools import weather as weather_tool
 from app.api.v1 import weather as weather_api
 from app.api.v1.auth import get_current_user
 from app.main import app
 from app.services.errors import AmbiguousPlaceError, ExternalServiceError
+from app.services.location import KAKAO_ADDRESS_URL, KakaoLocalClient
+from app.services.weather import KST
 
 
 def test_weather_route_returns_normalized_tool_response(monkeypatch) -> None:
@@ -71,3 +78,32 @@ def test_weather_route_maps_ambiguity_and_upstream_failure(monkeypatch) -> None:
             assert failed.status_code == 502
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+# Adapted from ksj03, e6a425842b19, test_kakao_local.py::test_malformed_response.
+@pytest.mark.parametrize(
+    "body",
+    ["not-json", "{}", '{"documents":null}', "[]"],
+    ids=["invalid-json", "missing-documents", "null-documents", "array-root"],
+)
+def test_weather_returns_502_for_malformed_kakao_payload(monkeypatch, body):
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url.copy_with(query=None)))
+        return httpx.Response(200, text=body)
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: {"id": 1})
+    monkeypatch.setattr(weather_tool, "_now_kst", lambda: datetime(2026, 9, 22, 10, tzinfo=KST))
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        kakao = KakaoLocalClient(api_key="synthetic-place-key", http_client=http)
+        monkeypatch.setattr(weather_tool, "KakaoLocalClient", lambda: kakao)
+        with TestClient(app) as client:
+            result = client.get(
+                "/api/v1/weather",
+                params={"place": "서울역", "date": "2026-09-22", "time": "12:00"},
+            )
+    assert calls == [KAKAO_ADDRESS_URL]
+    assert result.status_code == 502
+    assert "장소 검색" in result.json()["detail"]
+    assert "synthetic-place-key" not in result.text

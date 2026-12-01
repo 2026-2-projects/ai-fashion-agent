@@ -3,7 +3,7 @@ from datetime import datetime
 import httpx
 import pytest
 
-from app.services.errors import ExternalServiceError, ForecastUnavailableError
+from app.services.errors import ExternalServiceError, ForecastUnavailableError, WeatherInputError
 from app.services.weather import (
     KST,
     GridPoint,
@@ -114,3 +114,56 @@ def test_kma_upstream_error_is_sanitized() -> None:
             now=datetime(2026, 11, 2, 22, 0, tzinfo=KST),
         )
     assert service_key not in str(exc_info.value)
+
+
+# KMA CLI validation, ksj03, 6e1caa7cd6b1.
+@pytest.mark.parametrize(
+    "latitude,longitude,expected",
+    [
+        (38, 126, (43, 136)),
+        (37.5665, 126.978, (60, 127)),
+        (35.1796, 129.0756, (98, 76)),
+        (33.4996, 126.5312, (53, 38)),
+    ],
+    ids=["reference", "seoul", "busan", "jeju"],
+)
+def test_kma_reference_grid_points(latitude, longitude, expected):
+    assert latitude_longitude_to_grid(latitude, longitude) == GridPoint(*expected)
+
+
+@pytest.mark.parametrize(
+    "instant,expected",
+    [
+        ("2026-09-22T00:30:00+09:00", "2026-09-21T23:00:00+09:00"),
+        ("2026-09-22T03:00:00+09:00", "2026-09-22T02:00:00+09:00"),
+        ("2026-09-21T18:00:00+00:00", "2026-09-22T02:00:00+09:00"),
+        ("2026-01-01T00:00:00+09:00", "2025-12-31T23:00:00+09:00"),
+    ],
+    ids=["after-midnight", "kst-release", "utc-equivalent", "new-year"],
+)
+def test_kma_base_date_across_day_boundaries(instant, expected):
+    assert latest_available_base(datetime.fromisoformat(instant)).isoformat() == expected
+
+
+def test_kma_base_requires_a_timezone():
+    with pytest.raises(WeatherInputError, match="시간대"):
+        latest_available_base(datetime(2026, 9, 22))
+
+
+@pytest.mark.parametrize("error", [httpx.ReadTimeout, httpx.ConnectError])
+def test_kma_transport_errors_omit_the_service_key(error):
+    service_key = "synthetic-kma-test-key"
+
+    def fail(request):
+        raise error(str(request.url), request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(fail)) as http:
+        client = KmaForecastClient(service_key=service_key, http_client=http)
+        with pytest.raises(ExternalServiceError) as caught:
+            client.get_forecast(
+                GridPoint(60, 127),
+                datetime(2026, 9, 22, 12, tzinfo=KST),
+                now=datetime(2026, 9, 22, 10, tzinfo=KST),
+            )
+    assert service_key not in str(caught.value)
+    assert "serviceKey" not in str(caught.value)

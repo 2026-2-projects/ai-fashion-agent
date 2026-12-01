@@ -274,3 +274,152 @@ def test_disconnect_deletes_local_tokens_when_google_is_unreachable(calendar_env
             ).scalar_one()
             == 0
         )
+
+
+@pytest.fixture
+def calendar_with_upstream(calendar_environment, monkeypatch):
+    client, connection = calendar_environment
+    user_id = signup_and_login(client)["id"]
+    with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+        save_connection(
+            db,
+            user_id,
+            OAuthTokens(
+                access_token="test-access",
+                refresh_token="test-initial-refresh",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+                scopes=frozenset({CALENDAR_EVENTS_SCOPE}),
+            ),
+            load_oauth_config(),
+        )
+    requests = []
+    responses = []
+
+    def handler(request):
+        requests.append(request)
+        return responses.pop(0)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+
+        def read_events(db, user_id, day):
+            return get_calendar_events(db, user_id, day, http=http)
+
+        monkeypatch.setattr(calendar_api, "get_calendar_events", read_events)
+        yield client, connection, user_id, http, requests, responses
+
+
+# Calendar web Tool: k-dev178, daf100150799, test_refresh_rotation_and_event_details.
+def test_rotated_refresh_token_is_reused_by_the_tool(calendar_with_upstream):
+    client, connection, user_id, http, requests, responses = calendar_with_upstream
+    day = "2026-11-03"
+
+    def expire_token():
+        connection.execute(
+            text(
+                "UPDATE google_calendar_connections SET token_expires_at = :expiry "
+                "WHERE user_id = :uid"
+            ),
+            {"expiry": datetime.now(UTC) - timedelta(minutes=5), "uid": user_id},
+        )
+
+    renewed = {"access_token": "test-renewed", "token_type": "Bearer", "expires_in": 3600}
+    start, end = day + "T19:00:00+09:00", day + "T20:00:00+09:00"
+    event = {
+        "id": "dinner",
+        "summary": "저녁 약속",
+        "location": "전주 한옥마을",
+        "start": {"dateTime": start},
+        "end": {"dateTime": end},
+        "description": "private test description",
+        "attendees": [{"email": "test@example.com"}],
+    }
+    responses.extend(
+        [
+            httpx.Response(200, json={**renewed, "refresh_token": "test-rotated"}),
+            httpx.Response(200, json={"items": [event]}),
+            httpx.Response(200, json={**renewed, "access_token": "test-later"}),
+            httpx.Response(200, json={"items": []}),
+        ]
+    )
+    expire_token()
+    result = client.get("/api/v1/calendar/events", params={"date": day})
+    assert result.status_code == 200
+    assert result.json() == [
+        {
+            "id": "dinner",
+            "title": "저녁 약속",
+            "location": "전주 한옥마을",
+            "start": start,
+            "end": end,
+            "all_day": False,
+        }
+    ]
+    assert "test-renewed" not in result.text and "test-rotated" not in result.text
+
+    expire_token()
+    with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+        assert get_calendar_events(db, user_id, day, http=http) == []
+
+    events_path = "/calendar/v3/calendars/primary/events"
+    assert [(req.method, req.url.path) for req in requests] == [
+        ("POST", "/token"),
+        ("GET", events_path),
+        ("POST", "/token"),
+        ("GET", events_path),
+    ]
+    assert parse_qs(requests[0].content.decode())["refresh_token"] == ["test-initial-refresh"]
+    assert parse_qs(requests[2].content.decode())["refresh_token"] == ["test-rotated"]
+    assert requests[1].headers["Authorization"] == "Bearer test-renewed"
+    assert requests[3].headers["Authorization"] == "Bearer test-later"
+
+
+# Calendar web Tool (daf100150799) and CLI (86c5288f5a37) both reject a repeated page.
+def test_repeated_calendar_page_stops_after_two_reads(calendar_with_upstream):
+    client, _, _, _, requests, responses = calendar_with_upstream
+    responses.extend(
+        httpx.Response(200, json={"items": [], "nextPageToken": "same-page"}) for _ in range(2)
+    )
+    result = client.get("/api/v1/calendar/events", params={"date": "2026-11-03"})
+    assert result.status_code == 502
+    assert [req.url.params.get("pageToken") for req in requests] == [None, "same-page"]
+    assert "same-page" not in result.text
+
+
+# Web Tool quotaExceeded and CLI userRateLimitExceeded have the same public outcome.
+@pytest.mark.parametrize("reason", ["quotaExceeded", "userRateLimitExceeded"])
+def test_calendar_quota_403_returns_429(calendar_with_upstream, reason):
+    client, _, _, _, requests, responses = calendar_with_upstream
+    responses.append(
+        httpx.Response(
+            403,
+            json={
+                "error": {"message": "private-provider-detail", "errors": [{"reason": reason}]},
+            },
+        )
+    )
+    result = client.get("/api/v1/calendar/events", params={"date": "2026-11-03"})
+    assert result.status_code == 429
+    assert "한도" in result.json()["detail"]
+    assert "private-provider-detail" not in result.text
+    assert len(requests) == 1
+
+
+# Calendar web Tool, daf100150799: date and method contracts also hold without provider access.
+def test_calendar_rejects_invalid_date_missing_config_and_event_writes(
+    calendar_environment, monkeypatch
+):
+    client, _ = calendar_environment
+    account = signup_and_login(client)
+    invalid_date = client.get("/api/v1/calendar/events", params={"date": "2026-02-30"})
+    assert invalid_date.status_code == 422
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "")
+    assert (
+        client.post("/api/v1/calendar/oauth/start", headers=account["headers"]).status_code == 503
+    )
+    for method in ("POST", "PATCH", "DELETE"):
+        assert (
+            client.request(
+                method, "/api/v1/calendar/events", headers=account["headers"]
+            ).status_code
+            == 405
+        )

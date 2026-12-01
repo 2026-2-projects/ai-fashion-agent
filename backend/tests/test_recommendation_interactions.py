@@ -1,5 +1,6 @@
 """WBS 4.6 추천 LOOK 평가·저장·개인화 통합 테스트."""
 
+from datetime import datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -655,3 +656,39 @@ def test_legacy_unlinked_rows_are_preserved_and_excluded_from_summary(
         },
     ).scalar_one()
     assert preserved_count == 2
+
+
+# k-dev178, 0db2272327bb: an idempotent save preserves its original timestamp.
+def test_saving_again_preserves_original_entry_and_timestamp(client_and_connection):
+    client, connection = client_and_connection
+    account = _signup_and_login(client)
+    result = _recommend(client, str(account["csrf"]))
+    rid, look = result["recommendation_id"], result["looks"][0]
+    headers = {"X-CSRF-Token": str(account["csrf"])}
+    url = _look_url(rid, look["look_id"], "saved")
+    assert client.put(url, headers=headers).status_code == 200
+
+    # Give the first save a distinct timestamp even inside a single fixture transaction.
+    entry_id, first_time = connection.execute(
+        text("""
+            UPDATE saved_outfits SET created_at = created_at - INTERVAL '1 day'
+            WHERE user_id = :uid AND recommendation_id = :rid AND look_id = :lid
+            RETURNING id, created_at
+        """),
+        {"uid": account["id"], "rid": UUID(rid), "lid": look["look_id"]},
+    ).one()
+    before = client.get("/api/v1/saved-outfits")
+    assert before.status_code == 200
+    (entry,) = before.json()
+    assert entry["id"] == entry_id
+    assert datetime.fromisoformat(entry["created_at"]) == first_time
+    assert (entry["recommendation_id"], entry["look_id"], entry["outfit_data"]) == (
+        rid,
+        look["look_id"],
+        look,
+    )
+
+    assert client.put(url, headers=headers).status_code == 200
+    after = client.get("/api/v1/saved-outfits")
+    assert after.status_code == 200
+    assert after.json() == [entry]
