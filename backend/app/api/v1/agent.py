@@ -62,6 +62,7 @@ from app.services.google_calendar import (
     CalendarRateLimitError,
     CalendarResponseError,
 )
+from app.services.wardrobe_ownership import WardrobeChangedError, lock_owned_wardrobe_items
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent", tags=["Agent"])
@@ -95,6 +96,7 @@ def save_recommendation(
     scope = current_scope()
     if scope is not None:
         scope.checkpoint()
+    lock_owned_wardrobe_items(db, user_id, result.looks)
     db.execute(
         text("""
             INSERT INTO recommendation_runs
@@ -215,6 +217,9 @@ def _recommend_and_save(
             **result.model_dump(),
             recommendation_id=recommendation_id,
         )
+    except WardrobeChangedError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ClientDisconnected:
         db.rollback()
         raise HTTPException(status_code=499, detail="추천 요청의 연결이 종료되었습니다.") from None

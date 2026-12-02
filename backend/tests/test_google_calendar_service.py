@@ -36,7 +36,7 @@ def oauth_config() -> GoogleOAuthConfig:
 
 
 def test_authorization_url_uses_exact_readonly_scope_and_state(oauth_config) -> None:
-    url = build_authorization_url(oauth_config, "csrf-state")
+    url = build_authorization_url(oauth_config, "csrf-state", "v" * 64)
     parsed = urlsplit(url)
     query = parse_qs(parsed.query)
 
@@ -80,7 +80,7 @@ def test_token_exchange_and_refresh_do_not_expose_secrets(oauth_config) -> None:
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-        exchanged = exchange_authorization_code(http, oauth_config, "one-time-code")
+        exchanged = exchange_authorization_code(http, oauth_config, "one-time-code", "v" * 64)
         refreshed = refresh_access_token(http, oauth_config, exchanged.refresh_token)
 
     assert len(requests) == 2
@@ -94,7 +94,7 @@ def test_token_exchange_and_refresh_do_not_expose_secrets(oauth_config) -> None:
 
     with httpx.Client(transport=httpx.MockTransport(denied)) as http:
         with pytest.raises(CalendarAuthorizationError) as error:
-            exchange_authorization_code(http, oauth_config, "secret-code")
+            exchange_authorization_code(http, oauth_config, "secret-code", "v" * 64)
     assert "secret" not in str(error.value).lower()
 
 
@@ -187,7 +187,9 @@ def test_agent_retries_once_after_access_token_401(monkeypatch) -> None:
     refresh_flags = []
     event_calls = []
 
-    def fake_access_token(_db, _user_id, _http, *, force_refresh=False):
+    def fake_access_token(_db, _user_id, _http, *, force_refresh=False, rejected_token=None):
+        if force_refresh:
+            assert rejected_token == "stale-access"
         refresh_flags.append(force_refresh)
         return "fresh-access" if force_refresh else "stale-access"
 

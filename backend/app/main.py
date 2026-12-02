@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.router import api_router
+from app.core.calendar_privacy import CalendarPrivacyMiddleware
 from app.core.config import SESSION_COOKIE_SECURE, SESSION_SECRET_KEY
 
 if not SESSION_SECRET_KEY or len(SESSION_SECRET_KEY) < 32:
@@ -21,6 +22,8 @@ app.add_middleware(
     same_site="lax",
     https_only=SESSION_COOKIE_SECURE,
 )
+
+app.add_middleware(CalendarPrivacyMiddleware)
 
 app.include_router(api_router, prefix="/api/v1")
 

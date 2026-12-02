@@ -9,7 +9,8 @@ from app.core.database_url import postgres_url
 router = APIRouter(prefix="/health", tags=["Health"])
 REQUIRED_TABLES = (
     "users", "user_profiles", "user_preferences", "wardrobe_items",
-    "google_calendar_connections", "recommendation_runs", "feedback", "saved_outfits",
+    "google_calendar_oauth_states", "google_calendar_connections",
+    "recommendation_runs", "feedback", "saved_outfits",
 )
 _READINESS_SLOTS = asyncio.Semaphore(2)
 
@@ -33,6 +34,11 @@ async def _schema_ready() -> bool:
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
                   AND c.relname = ANY(%s::text[])
+                  AND (c.relname <> 'google_calendar_connections' OR EXISTS (
+                      SELECT 1 FROM pg_catalog.pg_attribute a
+                      WHERE a.attrelid = c.oid AND a.attname = 'verified_token_pair_sha256'
+                        AND a.atttypid = 'bytea'::regtype AND NOT a.attisdropped
+                  ))
                   AND pg_catalog.pg_table_is_visible(c.oid)
                   AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
                 """,

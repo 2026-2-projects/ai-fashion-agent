@@ -4,13 +4,15 @@ const AUTHORIZATION_ORIGIN = "https://accounts.google.com";
 const AUTHORIZATION_PATH = "/o/oauth2/v2/auth";
 const AUTHORIZATION_PARAMETERS = new Set([
   "client_id", "redirect_uri", "response_type", "scope", "access_type",
-  "include_granted_scopes", "prompt", "state",
+  "include_granted_scopes", "prompt", "state", "code_challenge", "code_challenge_method",
 ]);
 
-/** A stored connection stays connected even when its access token needs refreshing. */
+/** Older responses omit the optional reauthorization flag. */
 export function validateConnection(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)
       || typeof data.connected !== "boolean"
+      || ("reauthorization_required" in data && typeof data.reauthorization_required !== "boolean")
+      || (data.reauthorization_required && (data.connected || data.scope !== null || data.token_expires_at !== null))
       || !(data.scope === null || typeof data.scope === "string")
       || !(data.token_expires_at === null || typeof data.token_expires_at === "string")) {
     throw new Error("Google Calendar 연결 상태 응답을 확인하지 못했어요. 다시 시도해 주세요.");
@@ -58,6 +60,8 @@ export function validateOAuthStart(data) {
   for (const name of ["client_id", "redirect_uri", "state"]) {
     if (!params.get(name)?.trim()) invalid();
   }
+  if (params.get("code_challenge_method") !== "S256"
+      || !/^[A-Za-z0-9_-]{43}$/.test(params.get("code_challenge") || "")) invalid();
   if (!validRedirectUri(params.get("redirect_uri"))) invalid();
   if (params.has("access_type") && params.get("access_type") !== "offline") invalid();
   if (params.has("include_granted_scopes") && params.get("include_granted_scopes") !== "false") invalid();

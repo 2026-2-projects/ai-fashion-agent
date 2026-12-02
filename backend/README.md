@@ -64,15 +64,23 @@ PostgreSQL 15
 | Calendar 연결 상태 | `GET /calendar/connection` | 200 | 401 로그인 필요 |
 | 날짜별 일정 | `GET /calendar/events?date=YYYY-MM-DD` | 200 | 409 미연결·재인증 필요, 429 호출 한도, 502 Google API 오류 |
 | Calendar 연결 해제 | `DELETE /calendar/connection` | 204 | 403 CSRF 실패, 502 Google 권한 철회 미확인 |
-| Agent 5 LOOK 추천 | `POST /agent/recommend` | 200 | 401 로그인, 403 CSRF, 409 Tool 연결·장소 모호, 422 Tool 인자, 502 외부 API·Tool 계획, 503 설정 누락 |
+| Agent 5 LOOK 추천 | `POST /agent/recommend` | 200 | 401 로그인, 403 CSRF, 409 Tool 연결·장소 모호·옷장 구성 변경, 422 Tool 인자, 502 외부 API·Tool 계획, 503 설정 누락 |
 | LOOK 평가 저장·변경 | `PUT /recommendations/{recommendation_id}/looks/{look_id}/feedback` | 200 | 401 로그인, 403 CSRF, 404 추천 없음·타인 소유, 409 `unavailable`, 422 입력 검증 |
 | LOOK 평가 취소 | `DELETE /recommendations/{recommendation_id}/looks/{look_id}/feedback` | 200 | 401 로그인, 403 CSRF, 404 추천 없음·타인 소유, 409 `unavailable`, 422 LOOK 번호 |
-| LOOK 저장 | `PUT /recommendations/{recommendation_id}/looks/{look_id}/saved` | 200 | 401 로그인, 403 CSRF, 404 추천 없음·타인 소유, 409 `unavailable`, 422 LOOK 번호 |
+| LOOK 저장 | `PUT /recommendations/{recommendation_id}/looks/{look_id}/saved` | 200 | 401 로그인, 403 CSRF, 404 추천 없음·타인 소유, 409 `unavailable`·옷장 구성 변경, 422 LOOK 번호 |
 | LOOK 저장 취소 | `DELETE /recommendations/{recommendation_id}/looks/{look_id}/saved` | 200 | 401 로그인, 403 CSRF, 404 추천 없음·타인 소유, 409 `unavailable`, 422 LOOK 번호 |
 | 추천별 버튼 상태 조회 | `GET /recommendations/{recommendation_id}/interactions` | 200 | 401 로그인, 404 추천 없음·타인 소유 |
 | 저장한 코디 목록 | `GET /saved-outfits` | 200 | 401 로그인 |
 
 로그인 응답의 `csrf_token`은 로그아웃, 프로필·취향 수정, 회원 탈퇴, Agent 추천, LOOK 평가·저장·취소 요청에서 `X-CSRF-Token` 헤더로 전달합니다. 상태와 목록을 읽는 GET 요청은 로그인 세션은 필요하지만 CSRF 헤더는 요구하지 않습니다. 세션 쿠키의 유효시간은 2시간이며 `SameSite=Lax`가 적용됩니다.
+
+Google Calendar는 사용자와 로그인 세션에 묶인 10분짜리 인증 요청과 PKCE S256을 사용합니다. 새 연결은 Google이 명시한 `calendar.events.readonly` 단일 권한과 새 갱신 토큰을 확인한 뒤 기존 연결을 교체합니다. 로그아웃·계정 전환은 해당 세션의 대기 중 인증만 종료합니다. 로그아웃 중 DB 장애가 있으면 브라우저 세션을 지우고 서버 측 인증 요청 종료를 확인할 수 없다는 503을 반환합니다. 연결 화면도 같은 버전으로 전환해야 S256 동의 URL을 열 수 있습니다.
+
+기존 연결에 저장된 권한 문자열만으로는 Google이 실제로 승인한 범위를 입증할 수 없습니다. 004는 기존 토큰을 보존합니다. 권한을 확인할 수 없는 계정에는 ‘재동의 필요’가 표시되며 일정 조회와 토큰 자동 갱신이 중단됩니다. 사용자가 다시 동의하면 Google의 코드 교환 응답에 일정 읽기 권한 하나가 명시되고 새 갱신 토큰이 있을 때만 연결을 교체합니다. 실패하거나 취소하면 이전 연결이 유지됩니다. 연결 상태 API는 재동의가 필요한 경우에만 `reauthorization_required: true`를 추가합니다.
+
+OAuth 2.0은 발급 범위가 요청과 동일하면 코드 교환 응답에서 `scope`를 생략할 수 있습니다. CLOMORI는 새 연결과 재동의에서 명시된 범위를 요구합니다. 검증된 연결의 갱신에서만 생략된 범위를 기존 승인 범위로 해석합니다. 명시된 범위가 다르면 갱신 결과를 저장하지 않습니다. [RFC 6749 §5.1](https://www.rfc-editor.org/rfc/rfc6749#section-5.1) · [RFC 6749 §6](https://www.rfc-editor.org/rfc/rfc6749#section-6)
+
+옷장 코디를 처음 저장할 때 의류가 삭제되거나 소유자가 바뀌었으면 409를 반환합니다. 이미 저장한 코디를 다시 저장하면 같은 저장 상태를 반환하며 목록에서 최초 스냅샷을 계속 확인할 수 있습니다.
 
 회원 탈퇴는 비밀번호와 CSRF 토큰을 다시 검증한 뒤 `users` 행을 삭제하고 세션을 비웁니다. WBS 4.6 마이그레이션은 `recommendation_runs.user_id`를 기존 사용자 종속 관계에 추가합니다.
 
@@ -82,6 +90,7 @@ PostgreSQL 15
 - `feedback.user_id`
 - `saved_outfits.user_id`
 - `google_calendar_connections.user_id`
+- `google_calendar_oauth_states.user_id`
 - `recommendation_runs.user_id`
 
 ## 3. 프로젝트 구조
@@ -141,7 +150,8 @@ backend/
 │   ├── 001_feedback_save.sql          # 추천 UUID·LOOK 연결·소유권 제약
 │   ├── 002_optional_dislike_reason.sql # 싫어요 사유 선택 입력 허용
 │   ├── 003_feedback_reason_text.sql    # 기타 사유 입력 검증
-│   └── baseline_003.sql                # 빈 DB용 최종 스키마
+│   ├── 004_calendar_oauth_states.sql   # Calendar 일회성 인증 요청
+│   └── baseline_003.sql                # 보존된 003 기준 스키마
 ├── pyproject.toml               # pytest·Ruff 설정
 ├── requirements.txt             # 실행 의존성
 └── requirements-dev.txt         # 테스트·정적 검사 의존성
@@ -177,13 +187,15 @@ wardrobe_items
 feedback
 saved_outfits
 google_calendar_connections
+google_calendar_oauth_states
 recommendation_runs
 ```
 
-새로 만든 빈 DB에는 저장소 루트에서 다음 명령을 **한 번** 실행합니다. 최종 스키마에는 마이그레이션 001~003이 모두 반영되어 있습니다.
+새로 만든 빈 DB에는 저장소 루트에서 다음 명령을 **한 번** 실행합니다. 초기화 도구가 003 기준과 004 증분을 함께 설치합니다.
 
 ```bash
-psql -X -v ON_ERROR_STOP=1 -d ai_fashion_agent -f backend/migrations/baseline_003.sql
+cd backend
+DATABASE_URL=postgresql:///ai_fashion_agent python -m app.init_db
 ```
 
 기존 DB의 업그레이드는 [DB 초기화·마이그레이션 절차](migrations/README.md)를 따릅니다. Railway에서 첫 배포를 준비할 때는 [운영 변수·볼륨·배포 순서](../docs/railway-deployment.md)를 확인하세요.
@@ -474,10 +486,10 @@ Tool과 `GET /api/v1/weather`는 다음 필드를 반환합니다.
 ```text
 서비스 로그인 + X-CSRF-Token
   → POST /calendar/oauth/start
-  → 일회용 state를 서명된 세션에 사용자 ID·시작시각과 함께 저장
+  → DB에 사용자·세션별 state 요약값, 만료 시각과 암호화된 PKCE 검증값 저장
   → Google 계정 선택·동의 화면
   → GET /calendar/oauth/callback
-  → state·사용자·10분 만료 검증 후 인증 코드를 Token으로 교환
+  → state·사용자·세션·만료 검증 후 1회 소비, PKCE 검증값과 함께 코드 교환
   → Access/Refresh Token을 Fernet 암호문으로 사용자별 DB 1행에 저장
   → get_calendar_events(db, user_id, date)
   → 만료 임박 Token 자동 갱신 후 primary Calendar 일정 조회

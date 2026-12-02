@@ -9,7 +9,8 @@ from psycopg.conninfo import conninfo_to_dict
 
 from app.core.database_url import postgres_url
 
-BASELINE = Path(__file__).resolve().parents[1] / "migrations" / "baseline_003.sql"
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
+BASELINE = MIGRATIONS / "baseline_003.sql"
 
 
 def main() -> int:
@@ -28,7 +29,12 @@ def main() -> int:
 
     try:
         script = BASELINE.read_text(encoding="utf-8")
-        # The SQL owns BEGIN/COMMIT, takes the lock, and checks emptiness before DDL.
+        # Keep the historical baseline intact and the entire empty-DB install atomic.
+        body, commit, tail = script.rpartition("\nCOMMIT;")
+        if not commit or tail.strip():
+            raise ValueError("Unexpected baseline transaction boundary")
+        increment = (MIGRATIONS / "004_calendar_oauth_states.sql").read_text(encoding="utf-8")
+        script = body + "\n" + increment + commit
         with psycopg.connect(conninfo, autocommit=True, connect_timeout=5) as connection:
             with connection.execute(script, prepare=False) as result:
                 while result.nextset():
@@ -37,14 +43,14 @@ def main() -> int:
         print("Initialization refused: existing objects or unsuitable target database. "
               "Inspect its migration history before proceeding.", file=sys.stderr)
         return 1
-    except (OSError, psycopg.Error) as exc:
+    except (OSError, ValueError, psycopg.Error) as exc:
         # Raw connection errors may contain credentials, hostnames or SQL parameters.
         code = getattr(exc, "sqlstate", None) or "unavailable"
         print(f"Initialization failed; verify connection, baseline file and permissions "
               f"(SQLSTATE: {code}).", file=sys.stderr)
         return 1
 
-    print("CLOMORI database initialized through migration 003.")
+    print("CLOMORI database initialized through migration 004.")
     return 0
 
 

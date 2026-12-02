@@ -222,6 +222,9 @@ __marimo__/
 
 # Generated mixed-dataset outputs
 /data/processed/**/*.jsonl
+!/data/processed/additional_200_final/fashion_additional_final_200_v2_sft.jsonl
+!/data/processed/additional_200_final/fashion_additional_final_200_v2_source.jsonl
+!/data/processed/combined_864/train_864_candidate.jsonl
 /data/processed/mixed_pilot/
 /data/synthetic/**/*_sft.jsonl
 /data/synthetic/**/*_validation.json
@@ -231,7 +234,17 @@ __marimo__/
 .secrets/
 client_secret*.json
 credentials*.json
+application_default_credentials.json
+service-account*.json
+authorized_user.json
+access_token*.json
+refresh_token*.json
+.pgpass
+id_ed25519
+id_rsa
 token*.json
+!tokenizer.json
+!tokenizer_config.json
 *.pem
 *.key
 *.p12
@@ -252,6 +265,8 @@ CLOMORI-local-backups/
 *.dump
 *.backup
 *_dump.sql
+*_backup.sql
+backup_*.sql
 *.dump.sql
 *.backup.sql
 pg_dump*.sql
@@ -273,3 +288,6 @@ models/
 # Fine-tuning model artifacts
 fine-tuning/qwen35-fashion-pilot-lora/
 fine-tuning/*_result.zip
+qwen35_fashion_*_result_v[0-9]*.zip
+/fine-tuning/**/results/evaluation.zip
+/fine-tuning/**/results/evaluation_tmp*.zip

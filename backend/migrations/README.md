@@ -2,7 +2,7 @@
 
 | 대상 | 적용 방법 |
 | --- | --- |
-| 새 전용 DB | `baseline_003.sql`을 한 번 실행합니다. 001~003의 최종 상태를 포함합니다. |
+| 새 전용 DB | `python -m app.init_db`가 003 기준과 004 증분을 한 트랜잭션으로 설치합니다. |
 | 기존 DB | 백업 및 적용 이력과 실제 스키마를 대조한 뒤 아직 적용되지 않은 증분만 순서대로 적용합니다. |
 | 부분적으로 초기화됐거나 이력이 불명확한 DB | 작업을 멈추고 스키마 차이를 검토합니다. 이미 있는 데이터를 보존한 복제본에서 먼저 확인합니다. |
 
@@ -11,12 +11,13 @@
 PostgreSQL 15의 빈 DB와 그 DB에 테이블을 만들 수 있는 역할을 준비합니다. 다음 예시는 저장소 루트에서 **새로 만든 로컬 DB**에 적용하는 명령입니다.
 
 ```sh
-psql -X -v ON_ERROR_STOP=1 -d clomori_new -f backend/migrations/baseline_003.sql
+cd backend
+DATABASE_URL=postgresql:///clomori_new python -m app.init_db
 ```
 
 초기화는 한 트랜잭션으로 진행합니다. 동시에 시작한 초기화는 DB 안의 같은 잠금을 사용합니다. 사용자 정의 스키마, `public`의 기존 객체 또는 저장된 large object가 있으면 중단합니다. 테이블이 비어 있어도 이미 만든 스키마는 보호합니다. 실패했다면 반환 코드와 대상 DB를 확인하세요. 오류를 없애려고 기존 객체를 삭제하거나 같은 DB에 전체 덤프를 복원하지 마세요.
 
-결과는 `public`의 애플리케이션 테이블 8개, 시퀀스 7개, 인덱스 19개(기본 키·UNIQUE 인덱스 포함)입니다. PostgreSQL 15 기준 CHECK·PK·FK·UNIQUE 제약 합계는 31개입니다. 초기 사용자와 사진, OAuth 토큰, 추천 데이터는 생성되지 않습니다. 성공한 대상 DB·시각과 기준 버전 003을 운영 기록에 남깁니다.
+결과는 `public`의 애플리케이션 테이블 9개, 시퀀스 7개, 인덱스 21개(기본 키·UNIQUE 인덱스 포함)입니다. PostgreSQL 15 기준 CHECK·PK·FK·UNIQUE 제약 합계는 33개입니다. 초기 사용자와 사진, OAuth 토큰, 추천 데이터는 생성되지 않습니다. 성공한 대상 DB·시각과 기준 버전 004를 운영 기록에 남깁니다.
 
 ## 기존 DB
 
@@ -27,6 +28,13 @@ psql -X -v ON_ERROR_STOP=1 -d clomori_new -f backend/migrations/baseline_003.sql
 | [001](001_feedback_save.sql) | `recommendation_runs`와 관련 PK·FK·인덱스, `feedback`·`saved_outfits`의 `recommendation_id`·`look_id`, 추천 소유권 복합 FK와 사용자별 부분 UNIQUE 인덱스 |
 | [002](002_optional_dislike_reason.sql) | `feedback.chk_feedback_reason_usage`의 **정의**가 싫어요 사유 생략을 허용하며 좋아요·저장 사유는 NULL로 제한 |
 | [003](003_feedback_reason_text.sql) | `feedback.reason_text`, 갱신된 `chk_feedback_reason`, `chk_feedback_reason_text_usage` 정의 |
+| [004](004_calendar_oauth_states.sql) | 사용자별 일회성 OAuth 요청, 세션·상태 요약값, 암호화된 PKCE 검증값, 만료 인덱스, 연결별 권한 검증 근거 |
+
+003까지 적용한 DB에서는 백업의 복제본에서 아래 004 증분을 검증합니다. 서비스 전환 순서는 DB 증분, 새 앱, 준비 상태 확인입니다. 새 앱은 003에서 준비 상태 503을 반환합니다. 004는 기존 연결에 nullable `verified_token_pair_sha256` 열 한 개를 추가합니다. 과거 행은 NULL이며 기존 토큰과 권한 문자열을 그대로 보존합니다. 새 앱은 읽기 전용 동의를 확인한 계정 ID와 암호화된 두 토큰의 SHA-256을 기록합니다. 검증된 토큰을 갱신할 때도 같은 트랜잭션에서 근거를 갱신합니다. 이전 앱이 토큰을 교체하면 새 앱이 다시 동의를 요구합니다. 이전 앱 자체는 이 검증을 수행하지 않으므로 코드 롤백 중에는 Calendar 접근을 제한해야 합니다. 이전 앱으로 복귀할 때도 추가 테이블을 보존할 수 있습니다. 전환 전에 시작한 Google 인증은 새로 시작해야 합니다. 한 계정에서 가장 최근에 시작한 인증만 10분 동안 유효합니다. 일시 중단 중 만료된 행은 이후 인증 시작 때 정리됩니다.
+
+```sh
+psql -X --single-transaction -v ON_ERROR_STOP=1 -d clomori_003_copy -f backend/migrations/004_calendar_oauth_states.sql
+```
 
 제약을 확인하는 예시입니다. 사용자 행은 조회하지 않습니다.
 

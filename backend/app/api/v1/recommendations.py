@@ -23,6 +23,7 @@ from app.services.recommendation_interactions import (
     save_look,
     set_feedback,
 )
+from app.services.wardrobe_ownership import WardrobeChangedError
 
 router = APIRouter(tags=["Recommendation Interactions"])
 
@@ -104,6 +105,8 @@ class SavedOutfitResponse(BaseModel):
 
 def _raise_interaction_error(db: Session, exc: Exception) -> None:
     db.rollback()
+    if isinstance(exc, WardrobeChangedError):
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if isinstance(exc, RecommendationNotFoundError):
         raise HTTPException(
             status_code=404,
@@ -138,6 +141,7 @@ def _mutate(
     except (
         RecommendationNotFoundError,
         LookUnavailableError,
+        WardrobeChangedError,
         StoredRecommendationError,
         SQLAlchemyError,
     ) as exc:

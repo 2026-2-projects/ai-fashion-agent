@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.agent.contracts import AgentDraft, FashionLook
+from app.services.wardrobe_ownership import lock_owned_wardrobe_items
 
 FeedbackType = Literal["LIKE", "DISLIKE"]
 
@@ -307,6 +308,11 @@ def save_look(
         recommendation_id,
         look_id,
     )
+    previous = _get_interaction(db, user_id, recommendation_id, look)
+    if previous["saved"]:
+        rebuild_feedback_summary(db, user_id)
+        return previous
+    lock_owned_wardrobe_items(db, user_id, [look])
     outfit_data = json.dumps(look.model_dump(mode="json"), ensure_ascii=False)
     db.execute(
         text("""
@@ -326,9 +332,7 @@ def save_look(
             )
             ON CONFLICT (user_id, recommendation_id, look_id)
                 WHERE recommendation_id IS NOT NULL
-            DO UPDATE SET
-                title = EXCLUDED.title,
-                outfit_data = EXCLUDED.outfit_data
+            DO NOTHING
         """),
         {
             "user_id": user_id,

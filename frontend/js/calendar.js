@@ -29,23 +29,30 @@ export function createCalendarController({ navigate, onSessionChange, onSessionE
   function render() {
     const locked = busy || isBlocked();
     const connected = connection?.connected === true;
+    const reconsent = connection?.reauthorization_required === true;
     const status = $("calendar-status");
-    status.dataset.state = connection === null ? "unknown" : connected ? "connected" : "disconnected";
+    if (connection === null) status.dataset.state = "unknown";
+    else if (reconsent) status.dataset.state = "reauthorization-required";
+    else status.dataset.state = connected ? "connected" : "disconnected";
     if (busy && ["load", "check"].includes(operation)) status.textContent = "연결 상태 확인 중";
     else if (pending) status.textContent = "Google 권한 동의 대기 중";
+    else if (reconsent) status.textContent = "재동의 필요";
     else status.textContent = connection === null ? "연결 상태 확인 필요" : connected ? "연결됨" : "연결되지 않음";
-    $("calendar-description").textContent = connected
+    const description = $("calendar-description");
+    if (reconsent) description.textContent = "일정 읽기 권한을 다시 확인해야 해요. 동의할 때까지 일정을 불러오지 않아요.";
+    else description.textContent = connected
       ? "일정 조회 권한의 연결 정보가 저장돼 있어요."
       : "추천에 기본 캘린더의 일정을 활용해요.";
     $("calendar-connect").hidden = connected;
     $("calendar-connect").disabled = locked || !ready || !!pending || connection?.connected !== false;
-    $("calendar-disconnect").hidden = !connected;
+    $("calendar-disconnect").hidden = !(connected || reconsent);
     $("calendar-disconnect").disabled = locked || !ready || !!pending;
     $("calendar-check").disabled = locked || !active;
     $("calendar-consent").hidden = !pending;
     $("calendar-restart").hidden = !pending;
     $("calendar-restart").disabled = locked || !ready;
-    $("calendar-connect").textContent = busy && operation === "start" ? "연결 준비 중…" : "Google Calendar 연결하기";
+    const connectLabel = reconsent ? "Google Calendar 다시 동의하기" : "Google Calendar 연결하기";
+    $("calendar-connect").textContent = busy && operation === "start" ? "연결 준비 중…" : connectLabel;
     $("calendar-disconnect").textContent = busy && operation === "disconnect" ? "연결 해제 중…" : "연결 해제";
     $("calendar-check").textContent = busy && operation === "check" ? "확인 중…" : "연결 상태 확인";
     $("calendar-permissions-link").hidden = !revocationUnconfirmed;
@@ -181,8 +188,7 @@ export function createCalendarController({ navigate, onSessionChange, onSessionE
       message(handedOff
         ? "Google 창에서 계정 선택과 권한 동의를 마친 뒤, 이 화면으로 돌아와 ‘연결 상태 확인’을 눌러 주세요."
         : "새 창을 열지 못했어요. 아래 ‘Google 권한 동의 화면 열기’를 눌러 진행한 뒤 연결 상태를 확인해 주세요.", "info");
-      // No automatic polling here: start stores OAuth state in the session cookie.
-      // In-flight reads must not race the callback's one-time cookie state update.
+      // The user checks the connection after the consent popup has finished.
     } catch (error) {
       if (!live(ticket)) return;
       if (error.status === 401) { expire(); return; }
@@ -212,6 +218,8 @@ export function createCalendarController({ navigate, onSessionChange, onSessionE
         message("Google Calendar 연결 정보를 확인했어요.", "success");
       } else if (pending) {
         message("아직 연결이 확인되지 않았어요. Google 창에서 동의를 완료해 주세요. 취소했거나 실패했다면 ‘연결 다시 시작’을 눌러 주세요.", "info");
+      } else if (data.reauthorization_required) {
+        message("일정을 다시 불러오려면 Google Calendar 읽기 권한에 동의해 주세요.", "info");
       } else {
         message(revocationUnconfirmed
           ? "이 서비스의 연결은 해제돼 있어요. Google 계정에서도 앱 권한을 확인해 주세요."
@@ -228,7 +236,8 @@ export function createCalendarController({ navigate, onSessionChange, onSessionE
     }
   }
   async function disconnect() {
-    if (isBlocked() || busy || !ready || pending || !connection?.connected || ownerId === null) return;
+    if (isBlocked() || busy || !ready || pending || ownerId === null) return;
+    if (!connection?.connected && !connection?.reauthorization_required) return;
     if (!window.confirm("Google Calendar 연결을 해제할까요? 해제하면 새 코디 추천에서 Google 일정을 불러올 수 없어요.")) return;
     const ticket = epoch, expectedId = ownerId;
     let attempted = false, accepted = false, deleteError = null;
@@ -255,7 +264,7 @@ export function createCalendarController({ navigate, onSessionChange, onSessionE
       if (!data || !live(ticket, expectedId)) return;
       connection = data;
       ready = true;
-      if (!data.connected) {
+      if (!data.connected && !data.reauthorization_required) {
         revocationUnconfirmed = !!deleteError;
         message(deleteError
           ? "이 서비스의 연결은 해제됐지만 Google 쪽 권한 철회 여부를 확인하지 못했어요. 아래 Google 계정 설정에서 앱 권한을 확인해 주세요."

@@ -7,11 +7,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pwdlib import PasswordHash
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.services import wardrobe_images
+from app.services.calendar_oauth_state import cancel_session_authorization
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 password_hash = PasswordHash.recommended()
@@ -129,6 +130,20 @@ def require_csrf(
         )
 
 
+def _end_login_session(request: Request, db: Session) -> None:
+    user_id = request.session.get("user_id")
+    session_key = request.session.get("csrf_token")
+    request.session.clear()
+    if isinstance(user_id, int) and isinstance(session_key, str):
+        try:
+            cancel_session_authorization(db, user_id, session_key)
+        except SQLAlchemyError:
+            db.rollback()
+            raise HTTPException(
+                status_code=503, detail="Calendar 인증 요청 종료를 확인할 수 없습니다."
+            ) from None
+
+
 @router.post("/login", response_model=SessionUserResponse)
 def login(
     request: Request,
@@ -156,7 +171,7 @@ def login(
             detail="이메일 또는 비밀번호가 올바르지 않습니다.",
         )
 
-    request.session.clear()
+    _end_login_session(request, db)
     request.session["user_id"] = user["id"]
     request.session["csrf_token"] = token_urlsafe(32)
 
@@ -183,8 +198,8 @@ def me(
     status_code=204,
     dependencies=[Depends(require_csrf)],
 )
-def logout(request: Request) -> Response:
-    request.session.clear()
+def logout(request: Request, db: Annotated[Session, Depends(get_db)]) -> Response:
+    _end_login_session(request, db)
     return Response(status_code=204)
 
 

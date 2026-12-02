@@ -1,8 +1,6 @@
 """WBS 4.4: per-user Google Calendar OAuth and read-only events API."""
 
-import time
 from datetime import date, datetime
-from secrets import compare_digest, token_urlsafe
 from typing import Annotated
 
 import httpx
@@ -13,6 +11,12 @@ from sqlalchemy.orm import Session
 from app.agent.tools.calendar import get_calendar_events
 from app.api.v1.auth import get_current_user, require_csrf
 from app.core.database import get_db
+from app.services.calendar_oauth_state import (
+    STATE_LIFETIME_SECONDS,
+    begin_authorization,
+    claim_authorization,
+    finish_authorization,
+)
 from app.services.google_calendar import (
     CALENDAR_EVENTS_SCOPE,
     CalendarAuthorizationError,
@@ -36,9 +40,6 @@ CurrentUser = Annotated[dict, Depends(get_current_user)]
 Database = Annotated[Session, Depends(get_db)]
 CsrfCheck = Annotated[None, Depends(require_csrf)]
 
-OAUTH_STATE_SESSION_KEY = "google_calendar_oauth"
-OAUTH_STATE_TTL_SECONDS = 10 * 60
-
 
 class OAuthStartResponse(BaseModel):
     authorization_url: str
@@ -52,8 +53,9 @@ class OAuthCallbackResponse(BaseModel):
 
 class CalendarConnectionResponse(BaseModel):
     connected: bool
-    scope: str | None = None
-    token_expires_at: datetime | None = None
+    scope: str | None
+    token_expires_at: datetime | None
+    reauthorization_required: bool = False
 
 
 class CalendarEventResponse(BaseModel):
@@ -69,46 +71,24 @@ def _configuration_error(exc: CalendarConfigurationError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
 
 
-def _consume_oauth_state(request: Request, user_id: int, returned_state: str | None) -> None:
-    stored = request.session.pop(OAUTH_STATE_SESSION_KEY, None)
-    if not isinstance(stored, dict) or not isinstance(returned_state, str):
-        raise HTTPException(status_code=400, detail="OAuth state가 없거나 이미 사용되었습니다.")
-
-    expected = stored.get("state")
-    stored_user_id = stored.get("user_id")
-    started_at = stored.get("started_at")
-    if (
-        not isinstance(expected, str)
-        or not compare_digest(expected, returned_state)
-        or stored_user_id != user_id
-        or not isinstance(started_at, int)
-        or isinstance(started_at, bool)
-        or time.time() - started_at > OAUTH_STATE_TTL_SECONDS
-        or started_at - time.time() > 60
-    ):
-        raise HTTPException(status_code=400, detail="OAuth state 검증에 실패했습니다.")
-
-
 @router.post("/oauth/start", response_model=OAuthStartResponse)
 def start_google_oauth(
     request: Request,
     user: CurrentUser,
     _: CsrfCheck,
+    db: Database,
 ) -> OAuthStartResponse:
     try:
         config = load_oauth_config()
     except CalendarConfigurationError as exc:
         raise _configuration_error(exc) from exc
 
-    state_value = token_urlsafe(32)
-    request.session[OAUTH_STATE_SESSION_KEY] = {
-        "state": state_value,
-        "user_id": user["id"],
-        "started_at": int(time.time()),
-    }
+    state_value, challenge = begin_authorization(
+        db, user["id"], request.session["csrf_token"], config
+    )
     return OAuthStartResponse(
-        authorization_url=build_authorization_url(config, state_value),
-        expires_in_seconds=OAUTH_STATE_TTL_SECONDS,
+        authorization_url=build_authorization_url(config, state_value, challenge),
+        expires_in_seconds=STATE_LIFETIME_SECONDS,
     )
 
 
@@ -121,20 +101,25 @@ def google_oauth_callback(
     code: Annotated[str | None, Query(max_length=4096)] = None,
     error: Annotated[str | None, Query(max_length=128)] = None,
 ) -> OAuthCallbackResponse:
-    _consume_oauth_state(request, user["id"], state_value)
-    if error is not None:
-        raise HTTPException(status_code=400, detail="Google Calendar 연결이 취소되었습니다.")
-    if code is None:
-        raise HTTPException(status_code=400, detail="Google 인증 코드가 없습니다.")
-
     try:
         config = load_oauth_config()
+        if not state_value:
+            raise CalendarAuthorizationError("OAuth 인증 요청이 없습니다. 다시 연결해 주세요.")
+        verifier = claim_authorization(
+            db, user["id"], request.session.get("csrf_token", ""), state_value, config
+        )
+        if error is not None:
+            raise CalendarAuthorizationError("Google Calendar 연결이 취소되었습니다.")
+        if not code:
+            raise CalendarAuthorizationError("Google 인증 코드가 없습니다.")
         with httpx.Client() as http:
-            tokens = exchange_authorization_code(http, config, code)
+            tokens = exchange_authorization_code(http, config, code, verifier)
+        finish_authorization(db, user["id"], state_value)
         save_connection(db, user["id"], tokens, config)
     except CalendarConfigurationError as exc:
         raise _configuration_error(exc) from exc
     except CalendarAuthorizationError as exc:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (CalendarExternalError, CalendarResponseError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -142,11 +127,22 @@ def google_oauth_callback(
     return OAuthCallbackResponse(connected=True, scope=CALENDAR_EVENTS_SCOPE)
 
 
-@router.get("/connection", response_model=CalendarConnectionResponse)
+@router.get(
+    "/connection", response_model=CalendarConnectionResponse, response_model_exclude_unset=True
+)
 def calendar_connection(user: CurrentUser, db: Database) -> CalendarConnectionResponse:
-    connection = load_connection(db, user["id"])
+    try:
+        connection = load_connection(db, user["id"])
+    except CalendarAuthorizationError:
+        return CalendarConnectionResponse(
+            connected=False, scope=None, token_expires_at=None, reauthorization_required=True
+        )
     if connection is None:
-        return CalendarConnectionResponse(connected=False)
+        return CalendarConnectionResponse(connected=False, scope=None, token_expires_at=None)
+    if not connection.has_verified_readonly_grant:
+        return CalendarConnectionResponse(
+            connected=False, scope=None, token_expires_at=None, reauthorization_required=True
+        )
     return CalendarConnectionResponse(
         connected=True,
         scope=CALENDAR_EVENTS_SCOPE,

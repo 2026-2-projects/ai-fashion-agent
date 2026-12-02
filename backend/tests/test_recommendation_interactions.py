@@ -692,3 +692,105 @@ def test_saving_again_preserves_original_entry_and_timestamp(client_and_connecti
     after = client.get("/api/v1/saved-outfits")
     assert after.status_code == 200
     assert after.json() == [entry]
+
+
+def _recommend_with_owned_look(client, account):
+    headers = {"X-CSRF-Token": str(account["csrf"])}
+    for slot, name in [("top", "셔츠"), ("bottom", "바지"), ("shoes", "스니커즈")]:
+        r = client.post(
+            "/api/v1/wardrobe",
+            headers=headers,
+            json={
+                "category": slot,
+                "type": name,
+                "color": "black",
+                "fit": "regular",
+                "seasons": ["spring"],
+            },
+        )
+        assert r.status_code == 201
+    result = _recommend(client, str(account["csrf"]))
+    owned = result["looks"][3]
+    assert owned["status"] == "available"
+    return result["recommendation_id"], owned
+
+
+@pytest.mark.parametrize("change", ["deleted", "transferred"])
+def test_new_save_requires_current_wardrobe_ownership(client_and_connection, change):
+    client, connection = client_and_connection
+    other = _signup_and_login(client)
+    account = _signup_and_login(client)
+    rid, look = _recommend_with_owned_look(client, account)
+    values = {"item": look["items"][0]["item_id"], "owner": account["id"]}
+    if change == "deleted":
+        connection.execute(
+            text("DELETE FROM wardrobe_items WHERE id=:item AND user_id=:owner"), values
+        )
+    else:
+        connection.execute(
+            text("UPDATE wardrobe_items SET user_id=:new WHERE id=:item AND user_id=:owner"),
+            {**values, "new": other["id"]},
+        )
+    result = client.put(
+        _look_url(rid, look["look_id"], "saved"), headers={"X-CSRF-Token": str(account["csrf"])}
+    )
+    assert result.status_code == 409
+    assert client.get("/api/v1/saved-outfits").json() == []
+    for uid in (account["id"], other["id"]):
+        assert not connection.execute(
+            text("SELECT 1 FROM saved_outfits WHERE user_id=:uid"), {"uid": uid}
+        ).all()
+
+
+def test_saved_wardrobe_snapshot_remains_idempotent_after_deletion(client_and_connection):
+    client, _ = client_and_connection
+    account = _signup_and_login(client)
+    rid, look = _recommend_with_owned_look(client, account)
+    url = _look_url(rid, look["look_id"], "saved")
+    headers = {"X-CSRF-Token": str(account["csrf"])}
+    assert client.put(url, headers=headers).status_code == 200
+    snapshot = client.get("/api/v1/saved-outfits").json()
+    assert snapshot[0]["outfit_data"] == look
+    assert (
+        client.delete(
+            f"/api/v1/wardrobe/{look['items'][0]['item_id']}", headers=headers
+        ).status_code
+        == 204
+    )
+    assert client.put(url, headers=headers).status_code == 200
+    assert client.get("/api/v1/saved-outfits").json() == snapshot
+
+
+def test_recommendation_with_removed_item_is_not_recorded(client_and_connection, monkeypatch):
+    from app.agent.service import AgentService
+
+    client, connection = client_and_connection
+    account = _signup_and_login(client)
+    _, look = _recommend_with_owned_look(client, account)
+    before = connection.execute(
+        text("SELECT COUNT(*) FROM recommendation_runs WHERE user_id=:uid"), {"uid": account["id"]}
+    ).scalar_one()
+    original = AgentService.recommend
+
+    def generate_then_remove(self, request, runtime):
+        result = original(self, request, runtime)
+        runtime.db.execute(
+            text("DELETE FROM wardrobe_items WHERE user_id=:uid AND id=:item"),
+            {"uid": account["id"], "item": look["items"][0]["item_id"]},
+        )
+        return result
+
+    monkeypatch.setattr(AgentService, "recommend", generate_then_remove)
+    response = client.post(
+        "/api/v1/agent/recommend",
+        headers={"X-CSRF-Token": str(account["csrf"])},
+        json={"message": "코디 추천", "include_weather": False},
+    )
+    assert response.status_code == 409
+    assert (
+        connection.execute(
+            text("SELECT COUNT(*) FROM recommendation_runs WHERE user_id=:uid"),
+            {"uid": account["id"]},
+        ).scalar_one()
+        == before
+    )

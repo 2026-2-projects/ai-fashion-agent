@@ -38,7 +38,9 @@ def get_calendar_events(
         try:
             events = fetch_calendar_events(client, access_token, day)
         except CalendarAccessTokenRejected:
-            access_token = get_access_token(db, user_id, client, force_refresh=True)
+            access_token = get_access_token(
+                db, user_id, client, force_refresh=True, rejected_token=access_token
+            )
             events = fetch_calendar_events(client, access_token, day)
         return [event.to_dict() for event in events]
     finally:

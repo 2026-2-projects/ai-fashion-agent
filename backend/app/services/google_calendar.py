@@ -1,5 +1,6 @@
 """Google Calendar OAuth, encrypted token storage, and read-only event access."""
 
+import hashlib
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode, urlsplit
@@ -78,6 +79,7 @@ class OAuthTokens:
     refresh_token: str | None
     expires_at: datetime
     scopes: frozenset[str]
+    scope_from_response: bool
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,25 @@ class CalendarConnection:
     refresh_token_encrypted: str | None
     token_expires_at: datetime
     scope: str
+    verified_token_pair_sha256: bytes | None
+
+    @property
+    def has_verified_readonly_grant(self) -> bool:
+        return (
+            self.verified_token_pair_sha256 is not None
+            and isinstance(self.refresh_token_encrypted, str)
+            and self.refresh_token_encrypted != ""
+            and set(self.scope.split()) == REQUIRED_SCOPES
+            and self.verified_token_pair_sha256
+            == _token_pair_digest(
+                self.user_id, self.access_token_encrypted, self.refresh_token_encrypted
+            )
+        )
+
+
+def _token_pair_digest(user_id: int, access_ciphertext: str, refresh_ciphertext: str) -> bytes:
+    # Replacing either ciphertext in an older app must invalidate its grant evidence.
+    return hashlib.sha256(f"{user_id}\0{access_ciphertext}\0{refresh_ciphertext}".encode()).digest()
 
 
 @dataclass(frozen=True)
@@ -163,7 +184,12 @@ def decrypt_token(token_encrypted: str, config: GoogleOAuthConfig) -> str:
     return token
 
 
-def build_authorization_url(config: GoogleOAuthConfig, state: str) -> str:
+def lock_calendar_account(db: Session, user_id: int) -> None:
+    db.execute(text("SELECT id FROM users WHERE id = :uid FOR NO KEY UPDATE"),
+               {"uid": user_id}).scalar_one()
+
+
+def build_authorization_url(config: GoogleOAuthConfig, state: str, challenge: str) -> str:
     if not state:
         raise CalendarAuthorizationError("OAuth state를 생성하지 못했습니다.")
     params = {
@@ -175,6 +201,8 @@ def build_authorization_url(config: GoogleOAuthConfig, state: str) -> str:
         "include_granted_scopes": "false",
         "prompt": "consent select_account",
         "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
     }
     return f"{AUTHORIZATION_ENDPOINT}?{urlencode(params)}"
 
@@ -207,22 +235,27 @@ def _parse_token_response(payload: dict, existing_refresh_token: str | None = No
     token_type = payload.get("token_type")
     scope = payload.get("scope")
 
-    if not isinstance(access_token, str) or not access_token:
+    if not isinstance(access_token, str) or not access_token.strip():
         raise CalendarResponseError("Google 인증 응답에 Access Token이 없습니다.")
     if not isinstance(expires_in, int) or isinstance(expires_in, bool) or expires_in <= 0:
         raise CalendarResponseError("Google 인증 응답의 만료 시간이 올바르지 않습니다.")
     if not isinstance(token_type, str) or token_type.lower() != "bearer":
         raise CalendarResponseError("Google 인증 응답의 Token 유형이 올바르지 않습니다.")
-    if refresh_token is not None and (not isinstance(refresh_token, str) or not refresh_token):
+    if refresh_token is not None and (
+        not isinstance(refresh_token, str) or not refresh_token.strip()
+    ):
         raise CalendarResponseError("Google 인증 응답의 Refresh Token이 올바르지 않습니다.")
 
-    if scope is None:
+    if "scope" not in payload and existing_refresh_token is not None:
+        # A refresh of a previously checked grant may omit an unchanged scope.
         scopes = REQUIRED_SCOPES
+    elif scope is None:
+        raise CalendarAuthorizationError("Google이 발급한 읽기 권한을 확인할 수 없습니다.")
     elif isinstance(scope, str):
         scopes = frozenset(scope.split())
     else:
         raise CalendarResponseError("Google 인증 응답의 권한 범위가 올바르지 않습니다.")
-    if not REQUIRED_SCOPES.issubset(scopes):
+    if scopes != REQUIRED_SCOPES:
         raise CalendarAuthorizationError(
             "일정 읽기 권한이 승인되지 않았습니다. Calendar를 다시 연결해 주세요."
         )
@@ -232,6 +265,7 @@ def _parse_token_response(payload: dict, existing_refresh_token: str | None = No
         refresh_token=refresh_token,
         expires_at=datetime.now(UTC) + timedelta(seconds=expires_in),
         scopes=scopes,
+        scope_from_response="scope" in payload,
     )
 
 
@@ -239,6 +273,7 @@ def exchange_authorization_code(
     http: httpx.Client,
     config: GoogleOAuthConfig,
     code: str,
+    verifier: str,
 ) -> OAuthTokens:
     if not code:
         raise CalendarAuthorizationError("Google 인증 코드가 없습니다.")
@@ -246,6 +281,7 @@ def exchange_authorization_code(
         http,
         {
             "code": code,
+            "code_verifier": verifier,
             "client_id": config.client_id,
             "client_secret": config.client_secret,
             "redirect_uri": config.redirect_uri,
@@ -279,7 +315,7 @@ def load_connection(db: Session, user_id: int) -> CalendarConnection | None:
         db.execute(
             text("""
                 SELECT user_id, access_token_encrypted, refresh_token_encrypted,
-                       token_expires_at, scope
+                       token_expires_at, scope, verified_token_pair_sha256
                 FROM google_calendar_connections
                 WHERE user_id = :user_id
             """),
@@ -308,20 +344,31 @@ def save_connection(
     tokens: OAuthTokens,
     config: GoogleOAuthConfig,
 ) -> None:
+    if not tokens.scope_from_response:
+        raise CalendarAuthorizationError("새 Google 동의에서 발급한 권한을 확인할 수 없습니다.")
+    _store_verified_tokens(db, user_id, tokens, config)
+
+
+def _store_verified_tokens(
+    db: Session, user_id: int, tokens: OAuthTokens, config: GoogleOAuthConfig
+) -> None:
     refresh_token = tokens.refresh_token
-    if refresh_token is None:
-        existing = load_connection(db, user_id)
-        if existing is not None and existing.refresh_token_encrypted:
-            refresh_token = decrypt_token(existing.refresh_token_encrypted, config)
-    if refresh_token is None:
+    if tokens.scopes != REQUIRED_SCOPES:
+        raise CalendarAuthorizationError("Google Calendar 읽기 전용 권한을 확인해 주세요.")
+    if not isinstance(refresh_token, str) or not refresh_token.strip():
         raise CalendarAuthorizationError(
             "Refresh Token을 받지 못했습니다. Google 계정 권한을 확인한 뒤 다시 연결해 주세요."
         )
 
+    access_ciphertext = encrypt_token(tokens.access_token, config)
+    refresh_ciphertext = encrypt_token(refresh_token, config)
     params = {
         "user_id": user_id,
-        "access_token_encrypted": encrypt_token(tokens.access_token, config),
-        "refresh_token_encrypted": encrypt_token(refresh_token, config),
+        "access_token_encrypted": access_ciphertext,
+        "refresh_token_encrypted": refresh_ciphertext,
+        "verified_token_pair_sha256": _token_pair_digest(
+            user_id, access_ciphertext, refresh_ciphertext
+        ),
         "token_expires_at": tokens.expires_at,
         "scope": " ".join(sorted(tokens.scopes)),
     }
@@ -330,11 +377,11 @@ def save_connection(
             text("""
                 INSERT INTO google_calendar_connections (
                     user_id, google_account_email, access_token_encrypted,
-                    refresh_token_encrypted, token_expires_at, scope
+                    refresh_token_encrypted, token_expires_at, scope, verified_token_pair_sha256
                 )
                 VALUES (
                     :user_id, NULL, :access_token_encrypted,
-                    :refresh_token_encrypted, :token_expires_at, :scope
+                    :refresh_token_encrypted, :token_expires_at, :scope, :verified_token_pair_sha256
                 )
                 ON CONFLICT (user_id) DO UPDATE SET
                     google_account_email = NULL,
@@ -342,6 +389,7 @@ def save_connection(
                     refresh_token_encrypted = EXCLUDED.refresh_token_encrypted,
                     token_expires_at = EXCLUDED.token_expires_at,
                     scope = EXCLUDED.scope,
+                    verified_token_pair_sha256 = EXCLUDED.verified_token_pair_sha256,
                     updated_at = CURRENT_TIMESTAMP
             """),
             params,
@@ -358,31 +406,51 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def _readonly_connection(db: Session, user_id: int) -> CalendarConnection:
+    connection = load_connection(db, user_id)
+    if connection is None:
+        raise CalendarNotConnectedError("Google Calendar가 연결되지 않았습니다.")
+    if not connection.has_verified_readonly_grant:
+        raise CalendarAuthorizationError("Google Calendar 읽기 전용 권한으로 다시 연결해 주세요.")
+    return connection
+
+
 def get_access_token(
     db: Session,
     user_id: int,
     http: httpx.Client,
     *,
     force_refresh: bool = False,
+    rejected_token: str | None = None,
 ) -> str:
     config = load_oauth_config()
-    connection = load_connection(db, user_id)
-    if connection is None:
-        raise CalendarNotConnectedError("Google Calendar가 연결되지 않았습니다.")
+    connection = _readonly_connection(db, user_id)
+    valid = _as_utc(connection.token_expires_at) > datetime.now(UTC) + REFRESH_EARLY
+    if valid and not force_refresh:
+        return decrypt_token(connection.access_token_encrypted, config)
 
-    access_token = decrypt_token(connection.access_token_encrypted, config)
-    now = datetime.now(UTC)
-    if not force_refresh and _as_utc(connection.token_expires_at) > now + REFRESH_EARLY:
-        return access_token
-
-    if not connection.refresh_token_encrypted:
-        raise CalendarAuthorizationError(
-            "Google 인증을 갱신할 수 없습니다. Calendar를 다시 연결해 주세요."
-        )
-    refresh_token = decrypt_token(connection.refresh_token_encrypted, config)
-    refreshed = refresh_access_token(http, config, refresh_token)
-    save_connection(db, user_id, refreshed, config)
-    return refreshed.access_token
+    # Only refreshes serialize. Re-read after waiting for refresh, disconnect or reconnection.
+    try:
+        lock_calendar_account(db, user_id)
+        connection = _readonly_connection(db, user_id)
+        access = decrypt_token(connection.access_token_encrypted, config)
+        still_rejected = force_refresh and (rejected_token is None or access == rejected_token)
+        valid = _as_utc(connection.token_expires_at) > datetime.now(UTC) + REFRESH_EARLY
+        if valid and not still_rejected:
+            db.commit()
+            return access
+        if not connection.refresh_token_encrypted:
+            raise CalendarAuthorizationError(
+                "Google 인증을 갱신할 수 없습니다. 다시 연결해 주세요."
+            )
+        refresh = decrypt_token(connection.refresh_token_encrypted, config)
+        refreshed = refresh_access_token(http, config, refresh)
+        # The locked, re-read connection supplies the grant evidence for a scope-omitting refresh.
+        _store_verified_tokens(db, user_id, refreshed, config)
+        return refreshed.access_token
+    except Exception:
+        db.rollback()
+        raise
 
 
 def _parse_event(item: dict) -> CalendarEvent:
@@ -522,31 +590,26 @@ def revoke_token(http: httpx.Client, token: str) -> None:
 
 
 def disconnect_calendar(db: Session, user_id: int, http: httpx.Client) -> bool:
-    connection = load_connection(db, user_id)
-    if connection is None:
-        return False
+    lock_calendar_account(db, user_id)
+    db.execute(
+        text("DELETE FROM google_calendar_oauth_states WHERE user_id = :uid"), {"uid": user_id}
+    )
+    removed = db.execute(text("""
+        DELETE FROM google_calendar_connections WHERE user_id = :uid
+        RETURNING COALESCE(refresh_token_encrypted, access_token_encrypted) AS encrypted
+    """), {"uid": user_id}).mappings().one_or_none()
 
     revoke_failed = False
-    try:
-        config = load_oauth_config()
-        encrypted = connection.refresh_token_encrypted or connection.access_token_encrypted
-        revoke_token(http, decrypt_token(encrypted, config))
-    except CalendarServiceError:
-        revoke_failed = True
-
-    try:
-        db.execute(
-            text("DELETE FROM google_calendar_connections WHERE user_id = :user_id"),
-            {"user_id": user_id},
-        )
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-
+    if removed is not None:
+        try:
+            config = load_oauth_config()
+            revoke_token(http, decrypt_token(removed["encrypted"], config))
+        except CalendarServiceError:
+            revoke_failed = True
+    db.commit()
     if revoke_failed:
         raise CalendarRevocationIncompleteError(
             "로컬 연결은 해제했지만 Google 권한 철회를 확인하지 못했습니다. "
             "Google 계정의 보안 설정에서 앱 권한을 확인해 주세요."
         )
-    return True
+    return removed is not None
