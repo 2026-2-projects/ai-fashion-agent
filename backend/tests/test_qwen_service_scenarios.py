@@ -742,3 +742,102 @@ def test_repair_can_change_top_when_shared_shoe_would_duplicate_the_best(monkeyp
         {"top": 71, "bottom": 72, "shoes": 73},
         {"top": 702, "bottom": 72, "shoes": 73},
     ]
+
+
+@pytest.mark.parametrize(
+    "scenario", ["complete", "missing-value", "truncated", "ambiguous", "quota"]
+)
+def test_provider_results_reach_only_confirmed_weather_in_five_look_prompt(monkeypatch, scenario):
+    now = datetime(2026, 11, 26, 20, 30, tzinfo=weather_tool.KST)
+    monkeypatch.setattr(weather_tool, "_now_kst", lambda: now)
+    seen = []
+    values = {
+        "TMP": "-999" if scenario == "missing-value" else "7",
+        "POP": "0",
+        "PTY": "0",
+        "WSD": "1.2",
+        "REH": "65",
+        "SKY": "1",
+    }
+
+    def provider(request):
+        seen.append(request.url.host)
+        if request.url.host == "dapi.kakao.com":
+            if scenario == "quota":
+                return httpx.Response(429)
+            places = [
+                {"address_type": "REGION", "address_name": "서울", "x": "126.978", "y": "37.5665"}
+            ]
+            return httpx.Response(
+                200, json={"documents": places, "meta": {"is_end": scenario != "ambiguous"}}
+            )
+        assert request.url.host == "apis.data.go.kr"
+        page = int(request.url.params["pageNo"])
+        rows = [
+            {
+                "fcstDate": "20261127",
+                "fcstTime": "0900",
+                "baseDate": "20261126",
+                "baseTime": "2000",
+                "nx": 60,
+                "ny": 127,
+                "category": k,
+                "fcstValue": v,
+            }
+            for k, v in values.items()
+        ]
+        size = 6 if scenario == "missing-value" else 3
+        batch = rows[(page - 1) * size : page * size]
+        if scenario == "truncated" and page == 2:
+            batch = []
+        return httpx.Response(
+            200,
+            json={
+                "response": {
+                    "header": {"resultCode": "00"},
+                    "body": {
+                        "items": {"item": batch},
+                        "pageNo": page,
+                        "totalCount": 6,
+                        "numOfRows": size,
+                    },
+                }
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as http:
+        location = weather_tool.KakaoLocalClient("fixture-kakao", http)
+        forecast = weather_tool.KmaForecastClient("fixture-weather", http)
+        monkeypatch.setattr(weather_tool, "KakaoLocalClient", lambda: location)
+        monkeypatch.setattr(weather_tool, "KmaForecastClient", lambda: forecast)
+        result, context = _recommend(
+            monkeypatch,
+            AgentRecommendationRequest(
+                message="내 일정에 맞춰 추천해줘", place="서울", date="2026-11-27", time="09:00"
+            ),
+            WARDROBE,
+            [_available(i) for i in range(1, 5)] + [_unavailable(5)],
+            weather_lookup=weather_tool.get_weather,
+        )
+    assert len(result.looks) == 5 and [look.look_id for look in result.looks] == list(range(1, 6))
+    assert context["preference"] == PREFERENCE and context["feedback_summary"] == FEEDBACK
+    assert context["calendar_events"] == [EVENT]
+    assert [piece["item_id"] for piece in context["wardrobe"]] == [71, 72, 73]
+    assert [item.item_id for item in result.looks[3].items] == [71, 72, 73]
+    if scenario == "complete":
+        assert context["weather"] == {
+            "temperature_c": 7,
+            "precipitation_probability": 0,
+            "precipitation_type": "none",
+            "wind_mps": 1.2,
+            "humidity_percent": 65,
+            "sky": "clear",
+        }
+        assert "get_weather" in result.called_tools and not result.weather_notice
+    else:
+        assert "weather" not in context and "get_weather" not in result.called_tools
+        assert result.weather_notice and "날씨" not in result.context_summary
+    expected = {"complete": 2, "missing-value": 1, "truncated": 2, "ambiguous": 0, "quota": 0}[
+        scenario
+    ]
+    assert seen == ["dapi.kakao.com"] + ["apis.data.go.kr"] * expected
