@@ -1,0 +1,16 @@
+#recommendation .recommendation-example {
+  transition: none;
+  touch-action: manipulation;
+}
+
+#recommendation .recommendation-example[aria-pressed="false"] {
+  background: var(--cm-faint);
+  color: var(--cm-forest);
+}
+
+#recommendation .recommendation-example[aria-pressed="true"] {
+  background: var(--cm-forest);
+  border-color: var(--cm-forest);
+  color: var(--cm-white);
+  font-weight: 700;
+}
