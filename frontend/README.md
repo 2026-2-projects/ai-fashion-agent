@@ -10,17 +10,25 @@ HTML + CSS + JavaScript ES modules 기반입니다. 기존 로그인·프로필�
 - 싫어요 사유를 10개로 늘렸습니다: 색상, 핏, 취향, 너무 격식 있음, 너무 평범함, 너무 캐주얼함, 날씨·계절, 일정·장소, 옷의 조합, 기타.
 - `기타 (직접 입력)`은 최대 300자로 작성한 뒤 `사유 저장`을 누릅니다. 사유 없이 싫어요를 남기는 기능도 유지합니다.
 
-## 적용과 실행
+## 로컬 실행
 
-**이 버전은 백엔드와 DB 업데이트가 필요합니다.** 압축 묶음의 `README.md`를 읽고 `apply_update.py`로 적용합니다. 프론트엔드만 복사하면 새로운 사유와 기타 내용을 저장할 수 없습니다.
-
-기본 프론트엔드 경로: `$HOME/Documents/ai-fashion-agent-FR/frontend`
+[백엔드 설치 안내](../backend/README.md#4-로컬-준비)에 따라 같은 체크아웃에서 의존성·004 DB·`backend/.env`를 준비합니다. 기본 실행은 프런트엔드와 API를 한 주소에서 제공합니다. 저장소 루트에서 실행하세요.
 
 ```bash
-python3 "$HOME/Documents/ai-fashion-agent-FR/frontend/dev_server.py"
+cd backend
+source .venv/bin/activate
+python -m uvicorn app.web:app --no-access-log
 ```
 
-기존 백엔드도 실행한 상태에서 [http://localhost:5500](http://localhost:5500)에 접속합니다. 새 파일 적용 후에는 **Cmd+Shift+R**로 새로고침합니다. 개발 서버는 `/api/v1/*` 요청을 `http://127.0.0.1:8000`으로 전달합니다.
+브라우저에서 [CLOMORI](http://localhost:8000/)를 엽니다. [DB 준비 상태](http://localhost:8000/api/v1/health/ready)에서 200을 확인할 수 있습니다.
+
+화면을 별도 포트로 개발할 때는 백엔드를 계속 실행한 상태에서 새 터미널의 **저장소 루트**에서 다음 명령을 실행합니다.
+
+```bash
+python3 frontend/dev_server.py
+```
+
+[개발 화면](http://localhost:5500/)의 `/api/v1/*` 요청은 `http://127.0.0.1:8000`으로 전달됩니다. 기본 통합 실행에는 이 프록시가 필요하지 않습니다.
 
 ## 평가·사유·저장 동작
 
@@ -63,4 +71,4 @@ python3 "$HOME/Documents/ai-fashion-agent-FR/frontend/dev_server.py"
 | `js/main.js` | 화면 이동과 계정 연결 |
 | `dev_server.py` | 개발용 정적 서버·API 프록시 |
 
-검증: 모델 19개·제어 로직 43개 그룹의 오프라인 검사가 통과했습니다. 실제 사용자 브라우저·DB와의 연결은 업데이트 적용 후 확인합니다.
+STEP 2-C-4에서 Node.js 25.2.1로 프런트엔드 OAuth 계약 9개를 확인했습니다. 저장소 루트에서 `node --test frontend/tests/calendar-oauth.test.mjs`로 재실행할 수 있습니다. Chrome의 데스크톱·휴대전화·태블릿 화면 검사는 모의 API로, 가입부터 코디 저장·재조회까지의 API 흐름은 별도의 로컬 PostgreSQL로 검증했습니다.

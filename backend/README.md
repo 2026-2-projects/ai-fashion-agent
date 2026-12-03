@@ -1,8 +1,8 @@
 # AI Fashion Agent Backend
 
-Qwen3-4B 기반 개인화 패션 추천 서비스의 FastAPI 백엔드입니다. PostgreSQL 기반 회원·프로필·옷장 기능, WBS 4.3 Location·Weather Tool, WBS 4.4 Google Calendar 읽기 전용 연동, WBS 4.5 모델 비의존 Mock Agent Core, WBS 4.6 LOOK 평가·저장·개인화 집계를 포함합니다.
+CLOMORI 개인화 패션 추천 서비스의 FastAPI 백엔드입니다. PostgreSQL 기반 회원·프로필·옷장 기능, WBS 4.3 Location·Weather Tool, WBS 4.4 Google Calendar 읽기 전용 연동, WBS 4.5 모델 비의존 Mock Agent Core, WBS 4.6 LOOK 평가·저장·개인화 집계를 포함합니다.
 
-이 문서는 로컬 개발과 팀원 인계를 위한 기준입니다. 아래 검증 결과는 명시된 로컬 환경에서 확인한 값이며, 배포 환경의 성능·가용성·보안을 보장한다는 뜻은 아닙니다.
+현재 통합판의 설치·실행은 4~5절, 전체 회귀 검증은 7절을 따릅니다. WBS별 기록에는 각 단계 당시의 테스트 수와 경고가 남아 있습니다.
 
 ## 1. 목표와 구성
 
@@ -19,14 +19,14 @@ SQLAlchemy Engine · Session
 psycopg 3 드라이버
         │
         ▼
-PostgreSQL 15
+PostgreSQL
 ```
 
 - **FastAPI**: URL 라우팅, 요청 처리, 의존성 주입과 OpenAPI 문서를 제공합니다.
 - **SQLAlchemy**: Python과 DB 사이의 툴킷입니다. 이 프로젝트는 ORM 라이브러리인 SQLAlchemy의 `Engine`·`Session`·`text()`를 사용하지만, 현재는 ORM 모델 클래스를 정의하지 않고 SQL을 직접 실행합니다.
 - **Engine / Session**: `Engine`은 연결 풀과 DB 연결의 진입점이고, `Session`은 요청 중 쿼리·커밋·롤백의 작업 단위를 관리합니다. `pool_pre_ping=True`로 풀에서 꺼낸 연결이 유효한지 먼저 확인합니다.
 - **psycopg 3**: SQLAlchemy가 PostgreSQL과 실제로 통신할 때 사용하는 Python 드라이버입니다. 연결 URL의 `postgresql+psycopg://`가 이 드라이버를 지정합니다.
-- **PostgreSQL 15**: 사용자, 프로필, 취향 등 관계형 데이터를 저장합니다. 로컬 확인 환경은 Homebrew `postgresql@15` 15.15 계열입니다.
+- **PostgreSQL**은 사용자, 프로필, 취향 등 관계형 데이터를 저장합니다. 최종 통합 검증에는 PostgreSQL 18.7을 사용했습니다.
 - **Pydantic**: 이메일 형식, 비밀번호 길이, 키 값 같은 요청 데이터를 검증하고 응답 구조를 정의합니다.
 - **Uvicorn**: FastAPI 애플리케이션을 실행하는 ASGI 개발 서버입니다.
 - **pwdlib[argon2]**: 비밀번호를 평문으로 저장하지 않고 권장 Argon2 해시로 저장·검증합니다.
@@ -159,25 +159,41 @@ backend/
 
 ## 4. 로컬 준비
 
-### 4.1 Python과 PostgreSQL
+### 4.1 가상환경과 의존성
 
-확인한 개발 환경은 Python 3.12와 Homebrew PostgreSQL 15입니다.
+STEP 2-C-4(2026-12-03)는 macOS ARM64, Python 3.12.14, PostgreSQL 18.7에서 검증했습니다. 프런트엔드 JavaScript 검사에는 Node.js 25.2.1을 사용했습니다. 아래는 당시 새 환경에서 확인한 주요 패키지 버전입니다. 두 요구사항 파일은 허용 버전 범위를 정의하므로 설치 시점에 따라 세부 버전이 달라질 수 있습니다.
+
+| 용도 | 검증한 패키지와 버전 |
+| --- | --- |
+| 웹 실행 | FastAPI 0.165.0, Starlette 1.10.0, Uvicorn 0.55.0, AnyIO 4.16.0 |
+| DB·외부 HTTP | SQLAlchemy 2.1.9, psycopg 및 psycopg-binary 3.3.9, httpx 0.29.0 |
+| 인증·환경설정 | pwdlib 0.4.2, email-validator 2.4.0, itsdangerous 2.2.0, python-dotenv 1.2.4, cryptography 49.0.0 |
+| 파일 업로드 | python-multipart 0.0.34, Pillow 12.3.0 |
+| 개발 환경 추가 | httpx2 2.17.0 (Starlette TestClient), pytest 9.2.0, Ruff 0.17.6 |
+
+저장소 루트에서 시작합니다. 다음 명령은 개발·테스트용입니다.
 
 ```bash
-brew install postgresql@15
-brew services start postgresql@15
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pip check
+```
+
+서비스 실행만 준비할 때에는 설치 줄에 `python -m pip install -r requirements.txt`를 사용합니다. 서비스의 외부 API 클라이언트는 `httpx`를 사용합니다. 개발 환경에는 서비스 패키지와 테스트용 `httpx2`가 함께 설치됩니다. [서비스 의존성](requirements.txt) · [개발 의존성](requirements-dev.txt)
+
+### 4.2 로컬 DB 준비
+
+실행 중인 로컬 PostgreSQL과 `createdb`·`psql`을 준비합니다. 아래 예시는 현재 OS 사용자에게 DB 생성 권한이 있고 로컬 소켓으로 접속하는 환경을 기준으로 합니다. 4.1을 마친 `backend/` 디렉터리와 가상환경에서 **새 개발 DB를 만들 때 한 번만** 실행합니다.
+
+```bash
 createdb ai_fashion_agent
+DATABASE_URL=postgresql:///ai_fashion_agent python -m app.init_db
+psql -X -d ai_fashion_agent -c '\dt public.*'
 ```
 
-이미 설치했다면 상태와 버전을 확인합니다.
-
-```bash
-psql --version
-pg_isready
-psql -d ai_fashion_agent -c '\dt'
-```
-
-현재 API가 기대하는 테이블은 다음 8개입니다.
+`app.init_db`에는 대상 DB를 환경변수로 명시해야 합니다. 빈 DB에 `baseline_003.sql`과 004 증분을 한 트랜잭션으로 적용합니다. 004에서 앱이 사용하는 테이블은 다음 9개입니다.
 
 ```text
 users
@@ -191,33 +207,14 @@ google_calendar_oauth_states
 recommendation_runs
 ```
 
-새로 만든 빈 DB에는 저장소 루트에서 다음 명령을 **한 번** 실행합니다. 초기화 도구가 003 기준과 004 증분을 함께 설치합니다.
-
-```bash
-cd backend
-DATABASE_URL=postgresql:///ai_fashion_agent python -m app.init_db
-```
-
-기존 DB의 업그레이드는 [DB 초기화·마이그레이션 절차](migrations/README.md)를 따릅니다. Railway에서 첫 배포를 준비할 때는 [운영 변수·볼륨·배포 순서](../docs/railway-deployment.md)를 확인하세요.
-
-### 4.2 가상환경과 패키지
-
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements-dev.txt
-```
-
-`requirements-dev.txt`는 실행 의존성도 함께 설치합니다.
+이미 데이터가 있는 DB는 적용 이력과 스키마를 먼저 확인합니다. 003 상태라면 004 증분 적용이 새 앱 기동보다 먼저입니다. [기존 DB 업그레이드 절차](migrations/README.md#기존-db) · [Railway 배포 순서](../docs/railway-deployment.md)
 
 ### 4.3 환경변수
 
-실제 `.env`는 비밀번호와 비밀키가 들어갈 수 있으므로 Git에 커밋하지 않습니다. 예시 파일을 복사한 뒤 로컬 값만 채웁니다.
+`backend/`에서 [예시 파일](.env.example)을 복사하고 로컬 값을 채웁니다. 기존 `.env`가 있으면 그 파일을 사용합니다. 기본 Mock 추천 확인에는 외부 서비스 키를 비워 둘 수 있습니다. 실제 날씨·일정 연동은 해당 서비스 변수를 별도로 설정합니다.
 
 ```bash
-cp .env.example .env
+cp -n .env.example .env
 python -c 'import secrets; print(secrets.token_urlsafe(48))'
 ```
 
@@ -231,19 +228,16 @@ SESSION_SECRET_KEY=여기에_최소_32자_이상의_새_난수_입력
 # localhost의 HTTP 개발 서버에서만 false
 SESSION_COOKIE_SECURE=false
 
-# Kakao Developers 앱의 REST API 키
-KAKAO_REST_API_KEY=로컬에서_발급받은_키
-
-# 공공데이터포털 기상청 단기예보 조회서비스의 일반 인증키
-KMA_SERVICE_KEY=로컬에서_발급받은_키
-
-# Google Cloud의 웹 OAuth 클라이언트 값
-GOOGLE_CLIENT_ID=발급받은_클라이언트_ID
-GOOGLE_CLIENT_SECRET=발급받은_클라이언트_보안_비밀번호
+# 기본 추론 모드. 실제 외부 연동을 사용할 때 해당 서비스의 값을 설정합니다.
+AGENT_INFERENCE_PROVIDER=mock
+KAKAO_REST_API_KEY=
+KMA_SERVICE_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:8000/api/v1/calendar/oauth/callback
 
 # Google Token 암호화 전용 키. SESSION_SECRET_KEY와 같은 값을 쓰지 않습니다.
-GOOGLE_TOKEN_ENCRYPTION_KEY=Fernet_키
+GOOGLE_TOKEN_ENCRYPTION_KEY=
 ```
 
 Fernet 키는 의존성을 설치한 뒤 다음 명령으로 한 번 생성합니다. 출력값을 `backend/.env`에만 넣고 팀 공용 문서나 Git에 복사하지 않습니다.
@@ -269,14 +263,16 @@ DATABASE_URL=postgresql+psycopg://DB_USER:DB_PASSWORD@localhost:5432/ai_fashion_
 
 ## 5. 서버 실행과 Swagger 확인
 
+설정이 끝나면 새 터미널을 열어 저장소 루트에서 실행합니다.
+
 ```bash
 cd backend
 source .venv/bin/activate
-uvicorn app.main:app --reload --no-access-log
+python -m uvicorn app.web:app --no-access-log
 ```
 
-- API 루트: <http://localhost:8000/>
-- Health Check: <http://localhost:8000/api/v1/health>
+- 앱 화면은 <http://localhost:8000/>에서 열립니다.
+- 프로세스 상태는 <http://localhost:8000/api/v1/health>, DB 준비 상태는 <http://localhost:8000/api/v1/health/ready>에서 확인합니다.
 - Swagger UI: <http://localhost:8000/docs>
 - ReDoc: <http://localhost:8000/redoc>
 
@@ -344,21 +340,31 @@ OAuth 콜백 URL에는 일회용 인증 코드가 포함됩니다. 로컬 서버
 
 ## 7. 테스트와 정적 검사
 
-PostgreSQL 서비스와 7개 테이블이 준비된 상태에서 실행합니다.
+전체 회귀에는 개발 패키지와 초기화한 **테스트 전용 PostgreSQL DB**가 필요합니다. 일반 API 테스트는 `DATABASE_URL`로 연결하고, 독립 세션의 커밋·동시성을 확인하는 테스트는 `TEST_DATABASE_URL`을 사용합니다. 두 변수 모두 테스트 DB를 가리키게 합니다.
+
+새 테스트 터미널의 저장소 루트에서 시작합니다. 아래 환경변수는 이 터미널에서 사용합니다.
 
 ```bash
 cd backend
 source .venv/bin/activate
-pytest -q
+export TEST_DATABASE_URL=postgresql+psycopg:///ai_fashion_agent_test
+```
+
+테스트 DB를 처음 만드는 경우에만 실행합니다. 이후에는 004 스키마가 준비된 전용 DB를 재사용합니다.
+
+```bash
+createdb ai_fashion_agent_test
+DATABASE_URL="$TEST_DATABASE_URL" python -m app.init_db
+```
+
+매번 같은 테스트 터미널에서 실행합니다. 명령 앞의 `DATABASE_URL` 설정은 해당 pytest 프로세스에만 적용되므로 개발 서버의 DB 설정은 유지됩니다.
+
+```bash
+DATABASE_URL="$TEST_DATABASE_URL" python -m pytest -q -W error
 ruff check .
 ```
 
-테스트 실패 시 먼저 다음을 확인합니다.
-
-```bash
-pg_isready
-psql -d ai_fashion_agent -c '\dt'
-```
+STEP 2-C-4에서는 백엔드 607개 테스트와 하위 검사 97개가 통과했고, 경고와 Ruff 지적은 0건이었습니다. `TEST_DATABASE_URL`을 생략하면 OAuth·옷장·추천 저장 트랜잭션 관련 검사 14건을 건너뜁니다. 초기화 상태는 `psql -X -d ai_fashion_agent_test -c '\dt public.*'`로 확인할 수 있습니다.
 
 ## 8. 주의사항과 현재 한계
 
@@ -366,19 +372,16 @@ psql -d ai_fashion_agent -c '\dt'
 - 세션 쿠키는 서명되지만 암호화되지 않으므로 민감정보를 세션에 넣지 않습니다. 현재는 사용자 ID와 CSRF 토큰만 저장합니다.
 - 상태 변경 요청에는 세션 쿠키와 올바른 `X-CSRF-Token`이 모두 필요합니다.
 - 회원 탈퇴는 되돌릴 수 없으므로 테스트 전용 계정으로만 확인합니다.
-- 현재 코드에는 DB 마이그레이션, 운영용 비밀 관리, HTTPS 종료, CORS 정책, rate limit, 감사 로그가 포함되어 있지 않습니다.
+- DB 초기화와 업그레이드 SQL은 `migrations/`에서 관리합니다. 운영용 비밀 관리, HTTPS 종료, CORS 정책, rate limit, 감사 로그는 배포 환경에서 별도로 검토합니다.
 - 테스트는 로컬 개발 검증입니다. 운영 배포 검증이나 부하·침투 테스트를 대신하지 않습니다.
 - JWT는 이번 범위에서 의도적으로 제외했습니다. 별도 요구사항 없이 추가하지 않습니다.
 
 ## 9. 팀원 인계 순서
 
-1. `feature/fastapi-postgresql` 브랜치를 받아 `backend/`에서 작업합니다.
-2. Python 3.12와 PostgreSQL 15를 준비합니다.
-3. 동일한 7개 테이블과 FK `ON DELETE CASCADE`가 적용된 `ai_fashion_agent` DB를 전달받습니다.
-4. `.env.example`을 `.env`로 복사하고 각자 새 세션 비밀키를 만듭니다.
-5. `requirements-dev.txt`를 설치하고 `pytest -q`, `ruff check .`을 실행합니다.
-6. Uvicorn을 시작하고 Swagger에서 회원가입 → 로그인 → 프로필·취향 → 로그아웃 순서로 확인합니다.
-7. 회원 탈퇴 검증은 삭제 가능한 테스트 계정에서만 마지막에 수행합니다.
+1. 팀이 지정한 통합 후보의 SHA를 확인합니다.
+2. [로컬 준비](#4-로컬-준비) 순서로 패키지, 개발 DB와 세션 비밀키를 준비합니다.
+3. [테스트와 정적 검사](#7-테스트와-정적-검사)에 따라 전용 DB에서 전체 회귀를 실행합니다.
+4. [서버 실행](#5-서버-실행과-swagger-확인) 후 합성 계정으로 가입·로그인, 옷장 등록, Mock 추천, 평가·저장·재조회를 확인합니다.
 
 인계 시에는 테스트 통과 여부와 함께 사용한 Python/PostgreSQL 버전, 스키마 준비 방식, 환경변수 이름만 공유하고 실제 비밀번호와 비밀키는 공유 문서나 Git에 남기지 않습니다.
 
@@ -407,12 +410,7 @@ psql -d ai_fashion_agent -c '\dt'
 | Ruff | Python 코드 정적 검사 |
 
 ### 테스트 실행
-프로젝트의 `backend` 디렉터리에서 실행합니다.
-
-```bash
-.venv/bin/ruff check app tests
-.venv/bin/python -m pytest -q
-```
+옷장 CRUD 테스트는 [전체 회귀 실행 절차](#7-테스트와-정적-검사)에 포함됩니다.
 
 ### 검증 결과
 - Ruff: All checks passed
@@ -613,12 +611,7 @@ Router가 허용하는 Tool은 다음 4개뿐입니다.
 
 **4.5 완료 기준:** 실제 학습 모델이 Backend에 연결되고, 필요한 Tool만 안전하게 호출하며, 위 정상·예외 사례에서 계약에 맞는 5 LOOK 또는 명확한 오류를 반환해야 합니다. Mock 테스트만 통과하거나 모델 파일만 전달받은 상태는 완료 근거가 아닙니다. 피드백·저장 기능은 WBS 4.6 범위입니다.
 
-현재 Mock 단계는 위 4절의 로컬 환경과 PostgreSQL을 준비한 뒤 `backend` 디렉터리에서 재검증할 수 있습니다. 모델 어댑터를 추가하면 같은 명령으로 기존 기능의 회귀 여부를 확인하고, 실제 모델 통합 테스트를 별도로 실행합니다.
-
-```bash
-.venv/bin/ruff check app tests
-.venv/bin/python -m pytest -q
-```
+Mock Agent 테스트는 [전체 회귀 실행 절차](#7-테스트와-정적-검사)에 포함됩니다. 실제 모델 연동은 별도로 검증합니다.
 
 ### 자동 검증 결과
 
