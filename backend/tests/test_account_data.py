@@ -26,7 +26,9 @@ class Result:
 
 class FakeDatabase:
     def __init__(self):
-        self.counts = dict(profile=1, preferences=1, wardrobe=2, feedback=3, saved=1, recommendations=2)
+        self.counts = dict(
+            profile=1, preferences=1, wardrobe=2, feedback=3, saved=1, recommendations=2
+        )
         self.statements = []
         self.commit_count = 0
         self.rollback_count = 0
@@ -61,10 +63,18 @@ class FakeDatabase:
 @pytest.fixture
 def env(monkeypatch):
     db = FakeDatabase()
-    monkeypatch.setattr(account_data, "password_hash", SimpleNamespace(verify=lambda provided, digest: provided == "correct" and digest == "test-hash"))
+    monkeypatch.setattr(
+        account_data,
+        "password_hash",
+        SimpleNamespace(
+            verify=lambda provided, digest: provided == "correct" and digest == "test-hash"
+        ),
+    )
     recomputed = []
     removed = []
-    monkeypatch.setattr(account_data, "rebuild_feedback_summary", lambda db, uid: recomputed.append(uid))
+    monkeypatch.setattr(
+        account_data, "rebuild_feedback_summary", lambda db, uid: recomputed.append(uid)
+    )
     monkeypatch.setattr(account_data, "remove_image", lambda key, uid: removed.append((key, uid)))
     return db, recomputed, removed
 
@@ -106,8 +116,13 @@ def test_history_delete_clears_children_before_parent(env):
     db, recomputed, _ = env
     result = account_data.delete_my_data(request("history"), {"id": 7}, db, None)
     assert result.removed_records == 6
-    assert [next(key for key, table in account_data.COUNT_TABLES.items() if f"DELETE FROM {table}" in sql)
-            for sql in db.statements if "DELETE FROM" in sql] == ["feedback", "saved", "recommendations"]
+    assert [
+        next(
+            key for key, table in account_data.COUNT_TABLES.items() if f"DELETE FROM {table}" in sql
+        )
+        for sql in db.statements
+        if "DELETE FROM" in sql
+    ] == ["feedback", "saved", "recommendations"]
     assert result.summary.profile == 1 and result.summary.wardrobe == 2
     assert recomputed == [7]
 

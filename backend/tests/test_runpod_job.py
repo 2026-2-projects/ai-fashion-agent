@@ -97,18 +97,17 @@ def test_disconnect_and_concurrent_status_reads_never_duplicate_inference(enviro
     job = uuid.uuid4().hex
     # Kill the whole management-side process group after acceptance, with inference still running.
     launcher = "import subprocess,sys,time;subprocess.run(sys.argv[1:],check=True);time.sleep(15)"
-    parent = subprocess.Popen(
+    with subprocess.Popen(
         [sys.executable, "-u", "-c", launcher, *script, "start", job, "8", *client.chunks(BODY)],
         stdout=subprocess.PIPE,
         env=env,
         start_new_session=True,
-    )
-    try:
-        assert json.loads(parent.stdout.readline())["state"] == "queued"
-        until(lambda: len(received) == 1)
-    finally:
-        os.killpg(parent.pid, signal.SIGKILL)
-        parent.wait()
+    ) as parent:
+        try:
+            assert json.loads(parent.stdout.readline())["state"] == "queued"
+            until(lambda: len(received) == 1)
+        finally:
+            os.killpg(parent.pid, signal.SIGKILL)
     assert dispatch("status", job, 4)["state"] == "running"
     with ThreadPoolExecutor(4) as pool:
         repeated = list(

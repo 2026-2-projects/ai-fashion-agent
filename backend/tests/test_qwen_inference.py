@@ -3,12 +3,15 @@
 import copy
 import json
 import logging
+import re
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 import httpx
 import pytest
 
 from app.agent.calendar_input import MissingCalendarDate
+from app.agent.cancellation import RecommendationScope
 from app.agent.contracts import AgentRecommendationRequest
 from app.agent.errors import (
     InferenceConfigurationError,
@@ -29,6 +32,7 @@ from app.agent.tool_registry import (
     ToolRuntime,
     default_tool_registry,
 )
+from app.core import config
 
 REQUEST = AgentRecommendationRequest(message="출근 코디 추천해줘")
 
@@ -485,3 +489,48 @@ def test_invalid_settings_fail_safely(overrides):
 def test_qwen_requires_explicit_endpoint_and_model():
     with pytest.raises(InferenceConfigurationError):
         load_qwen_settings({"AGENT_INFERENCE_PROVIDER": "qwen"})
+
+
+@pytest.mark.parametrize("kind", ["echo", "opaque", "absent", "malformed", "oversize", "no_key"])
+def test_model_response_ids_are_optional_untrusted_metadata(
+    kind,
+    tool_results,
+    draft,
+    recommendation_events,
+    monkeypatch,
+):
+    request_id = uuid4().hex
+    opaque = "independent-provider-fixture"
+    header, completion_id = {
+        "echo": (request_id, "chatcmpl-" + request_id),
+        "opaque": (opaque, opaque),
+        "absent": (None, None),
+        "malformed": ("private@example.invalid", {"secret": "private-token-fixture"}),
+        "oversize": ("x" * 129, "x" * 129),
+        "no_key": (opaque, opaque),
+    }[kind]
+    monkeypatch.setattr(config, "SESSION_SECRET_KEY", None if kind == "no_key" else "fixture-key")
+
+    def handler(request):
+        assert request.headers["x-request-id"] == request_id
+        body = completion(draft)
+        if completion_id is not None:
+            body["id"] = completion_id
+        return httpx.Response(200, json=body, headers={"X-Request-Id": header} if header else {})
+
+    with RecommendationScope(request_id).activate():
+        assert len(engine_for(handler).generate(REQUEST, tool_results).looks) == 5
+
+    sent, reply, envelope = recommendation_events()
+    assert [e["request_id"] for e in (sent, reply, envelope)] == [request_id] * 3
+    if kind == "echo":
+        assert (reply["model_header_id"], envelope["model_completion_id"]) == (
+            header,
+            completion_id,
+        )
+    elif kind == "opaque":
+        token = reply["model_header_id"]
+        assert re.fullmatch(r"hmac-sha256:[a-f0-9]{64}", token)
+        assert token == envelope["model_completion_id"]
+    else:
+        assert "model_header_id" not in reply and "model_completion_id" not in envelope

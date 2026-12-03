@@ -1,3 +1,4 @@
+import hmac
 import json
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from app.agent import factory
 from app.agent.contracts import AgentDraft, AgentRecommendationRequest, AgentRecommendationResponse
 from app.agent.inference import MockInferenceEngine
 from app.agent.qwen import QwenInferenceEngine
+from app.core import config
 from app.core.database import engine, get_db
 from app.main import app
 from app.services import wardrobe_images
@@ -235,6 +237,24 @@ def use_qwen(monkeypatch):
     agent_api.get_agent_service.cache_clear()
 
 
+def _five_look_envelope(message):
+    draft = MockInferenceEngine().generate(
+        AgentRecommendationRequest(message=message), {"get_wardrobe": [], "get_user_context": {}}
+    )
+    looks = [
+        look.model_dump(exclude={"items": {"__all__": {"image_url"}}}, mode="json")
+        for look in draft.looks
+    ]
+    return {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": json.dumps({"looks": looks})},
+            }
+        ]
+    }
+
+
 def test_qwen_uses_auth_csrf_and_the_existing_save_contract(client_and_connection, use_qwen):
     client, connection = client_and_connection
     calls = []
@@ -243,25 +263,7 @@ def test_qwen_uses_auth_csrf_and_the_existing_save_contract(client_and_connectio
         calls.append(http_request)
         user_content = json.loads(http_request.content)["messages"][1]["content"]
         assert "\n사용자 요청: 출근 코디를 추천해줘\ncontext: " in user_content
-        draft = MockInferenceEngine().generate(
-            AgentRecommendationRequest(message="출근 코디를 추천해줘"),
-            {"get_wardrobe": [], "get_user_context": {}},
-        )
-        looks = []
-        for look in draft.looks:
-            value = look.model_dump(exclude={"items": {"__all__": {"image_url"}}}, mode="json")
-            looks.append(value)
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": json.dumps({"looks": looks})},
-                    }
-                ]
-            },
-        )
+        return httpx.Response(200, json=_five_look_envelope("출근 코디를 추천해줘"))
 
     use_qwen(handler)
     assert _recommend(client, "missing-session").status_code == 401
@@ -332,3 +334,119 @@ def test_clarify_still_works_with_invalid_qwen_settings(
     )
     assert response.status_code == 200
     assert response.json()["decision"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_status", "terminal"),
+    [
+        ("success", 200, "recommendation_completed"),
+        ("read_timeout", 504, "recommendation_timed_out"),
+        ("upstream_timeout", 504, "recommendation_timed_out"),
+        ("save_error", 500, "recommendation_failed"),
+    ],
+)
+def test_request_trace_links_model_and_database_without_private_data(
+    client_and_connection,
+    use_qwen,
+    recommendation_events,
+    caplog,
+    monkeypatch,
+    outcome,
+    expected_status,
+    terminal,
+):
+    client, connection = client_and_connection
+    account = _signup_and_login(client)
+    csrf = str(account["csrf"])
+    cookie = client.cookies.get("fashion_session")
+    assert cookie
+    message = "출근 코디 trace-person@example.invalid"
+    key = "private-model-test-fixture"
+    edge_id = "shared-edge-fixture"
+    completion_id = "opaque-provider-fixture"
+    sent_ids = []
+    monkeypatch.setenv("QWEN_API_KEY", key)
+
+    def handler(request):
+        assert request.headers["authorization"] == f"Bearer {key}"
+        assert message in json.loads(request.content)["messages"][1]["content"]
+        app_id = request.headers["x-request-id"]
+        sent_ids.append(app_id)
+        if outcome == "read_timeout":
+            raise httpx.ReadTimeout("private-timeout-fixture", request=request)
+        headers = {"X-Request-ID": app_id, "Set-Cookie": "private-upstream-cookie"}
+        if outcome == "upstream_timeout":
+            return httpx.Response(504, headers=headers, text="private-upstream-detail")
+        envelope = _five_look_envelope(message)
+        envelope["id"] = completion_id
+        return httpx.Response(200, headers=headers, json=envelope)
+
+    if outcome == "save_error":
+
+        def fail_commit(self):
+            raise SQLAlchemyError("private-database-fixture")
+
+        monkeypatch.setattr(Session, "commit", fail_commit)
+    use_qwen(handler)
+    response = client.post(
+        "/api/v1/agent/recommend",
+        json={"message": message},
+        headers={
+            "X-CSRF-Token": csrf,
+            "X-Request-Id": "private-client-fixture",
+            "X-Railway-Request-Id": edge_id,
+        },
+    )
+    assert response.status_code == expected_status
+    request_id = response.headers["x-recommendation-request-id"]
+    assert UUID(hex=request_id).version == 4 and sent_ids == [request_id]
+    events = recommendation_events()
+    names = ["recommendation_started", "model_request_started"]
+    if outcome != "read_timeout":
+        names.append("model_headers_received")
+    if outcome in {"success", "save_error"}:
+        names.append("model_envelope_received")
+    if outcome == "save_error":
+        names.append("recommendation_save_failed")
+    assert [e["event"] for e in events] == [*names, terminal]
+    assert {e["request_id"] for e in events} == {request_id}
+    assert events[1]["model_request_id"] == request_id
+    assert events[-1]["status_code"] == expected_status
+    assert events[-1]["commit_admitted"] is (outcome in {"success", "save_error"})
+
+    def fingerprint(value):
+        return (
+            "hmac-sha256:"
+            + hmac.digest(
+                config.SESSION_SECRET_KEY.encode(),
+                b"clomori/trace-id/v1\0" + value.encode(),
+                "sha256",
+            ).hex()
+        )
+
+    assert events[0]["railway_request_id"] == fingerprint(edge_id)
+    if outcome != "read_timeout":
+        assert events[2]["model_header_id"] == request_id
+        assert events[2]["status_code"] == (504 if outcome == "upstream_timeout" else 200)
+    if outcome in {"success", "save_error"}:
+        assert events[3]["model_completion_id"] == fingerprint(completion_id)
+    if outcome == "success":
+        assert len(response.json()["looks"]) == 5
+    assert connection.scalar(
+        text("SELECT count(*) FROM recommendation_runs WHERE user_id=:uid"), {"uid": account["id"]}
+    ) == int(outcome == "success")
+    for private in (
+        key,
+        cookie,
+        csrf,
+        message,
+        "trace-person@example.invalid",
+        edge_id,
+        completion_id,
+        "private-client-fixture",
+        "private-timeout-fixture",
+        "private-database-fixture",
+        "private-upstream-cookie",
+        "private-upstream-detail",
+    ):
+        assert private not in caplog.text

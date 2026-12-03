@@ -152,7 +152,10 @@ def delete_my_data(
         summary = _count(db, user_id)
     except SQLAlchemyError as exc:
         db.rollback()
-        raise HTTPException(status_code=500, detail="삭제는 처리됐지만 결과 조회에 실패했습니다. 새로고침해 확인해 주세요.") from exc
+        raise HTTPException(
+            status_code=500,
+            detail="삭제는 처리됐지만 결과 조회에 실패했습니다. 새로고침해 확인해 주세요.",
+        ) from exc
     return DataDeleteResponse(
         scope=payload.scope,
         removed_records=removed,

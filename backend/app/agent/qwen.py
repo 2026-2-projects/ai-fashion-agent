@@ -26,6 +26,7 @@ from app.agent.inference import (
 )
 from app.agent.prompts import looks_schema_for, prepare_qwen_input
 from app.agent.reasons import grounded_reasons
+from app.agent.request_trace import trace_recommendation
 from app.agent.settings import QwenSettings
 
 logger = logging.getLogger(__name__)
@@ -53,8 +54,7 @@ def _load_json(content: str | bytes) -> Any:
     return json.loads(content, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
 
 
-def _completion_content(raw: bytes) -> str:
-    envelope = _load_json(raw)
+def _completion_content(envelope: Any) -> str:
     choices = envelope.get("choices") if isinstance(envelope, dict) else None
     if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
         raise ValueError("Expected one completion")
@@ -128,7 +128,12 @@ class QwenInferenceEngine:
         if scope is not None:
             scope.checkpoint()
         try:
-            output = _load_json(_completion_content(raw))
+            envelope = _load_json(raw)
+            if scope is not None and isinstance(envelope, dict):
+                trace_recommendation(
+                    scope, "model_envelope_received", completion_id=envelope.get("id")
+                )
+            output = _load_json(_completion_content(envelope))
             if not isinstance(output, dict) or output.keys() != {"looks"}:
                 raise ValueError("Expected only looks")
             draft = AgentDraft.model_validate(
@@ -225,6 +230,7 @@ class QwenInferenceEngine:
         deadline = None if remaining is None else loop.call_later(remaining, scope.expire)
         try:
             with scope.interrupt_model(lambda: loop.call_soon_threadsafe(task.cancel)):
+                trace_recommendation(scope, "model_request_started")
                 async with (
                     httpx.AsyncClient(
                         timeout=timeout,
@@ -234,6 +240,12 @@ class QwenInferenceEngine:
                     ) as client,
                     client.stream("POST", url, json=payload, headers=headers) as response,
                 ):
+                    trace_recommendation(
+                        scope,
+                        "model_headers_received",
+                        status_code=response.status_code,
+                        model_header_id=response.headers.get("x-request-id"),
+                    )
                     self._check_status(response.status_code)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes():

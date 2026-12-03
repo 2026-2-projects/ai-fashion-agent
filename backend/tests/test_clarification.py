@@ -71,11 +71,15 @@ def test_place_conflict_requires_explicit_choice(rules):
     assert first.decision == "ask" and first.question_id == "place_conflict"
     assert "입력창: 부산" in first.suggestions
     assert "요청 문장: 강릉" in first.suggestions
-    chosen_text = rules.inspect(req(base.message, place="부산", answers=[reply("place_conflict", "요청 문장: 강릉")]))
+    chosen_text = rules.inspect(
+        req(base.message, place="부산", answers=[reply("place_conflict", "요청 문장: 강릉")])
+    )
     assert chosen_text.decision == "ready"
     assert chosen_text.resolved_request.place == "강릉"
     assert "장소: 강릉" in chosen_text.resolved_request.message
-    chosen_form = rules.inspect(req(base.message, place="부산", answers=[reply("place_conflict", "입력창: 부산")]))
+    chosen_form = rules.inspect(
+        req(base.message, place="부산", answers=[reply("place_conflict", "입력창: 부산")])
+    )
     assert chosen_form.decision == "ready"
     assert chosen_form.resolved_request.place == "부산"
     assert "장소: 부산" in chosen_form.resolved_request.message
@@ -91,14 +95,25 @@ def test_invalid_conflict_choice_cannot_override_form(rules):
     with pytest.raises(ValueError, match="두 옵션"):
         rules.inspect(req("강릉 여행", place="부산", answers=[reply("place_conflict", "베를린")]))
     with pytest.raises(ValueError, match="변경됐어요"):
-        rules.inspect(req("강릉 여행", place="강릉", answers=[reply("place_conflict", "입력창: 부산")]))
+        rules.inspect(
+            req("강릉 여행", place="강릉", answers=[reply("place_conflict", "입력창: 부산")])
+        )
 
 
 def test_date_conflict_has_two_choices(rules):
-    first = rules.inspect(req("내일 오후 1시 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25"))
+    first = rules.inspect(
+        req("내일 오후 1시 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25")
+    )
     assert first.question_id == "date_conflict"
     assert "입력창: 2026-11-25" in first.suggestions
-    selected = rules.inspect(req("내일 오후 1시 여행 가는 날씨에 맞춰", place="강릉", date="2026-11-25", answers=[reply("date_conflict", "요청 문장: 2026-11-23")]))
+    selected = rules.inspect(
+        req(
+            "내일 오후 1시 여행 가는 날씨에 맞춰",
+            place="강릉",
+            date="2026-11-25",
+            answers=[reply("date_conflict", "요청 문장: 2026-11-23")],
+        )
+    )
     assert selected.decision == "ready"
     assert selected.resolved_request.date == "2026-11-23"
     assert "날짜: 2026-11-23" in selected.resolved_request.message
@@ -123,7 +138,13 @@ def test_ambiguous_single_digit_time_is_not_guessed(rules):
 def test_time_conflict_asks_and_respects_choice(rules):
     first = rules.inspect(req("오후 1시에 입을 코디", time="01:00"))
     assert first.question_id == "time_conflict"
-    selected = rules.inspect(req("오후 1시에 입을 코디", time="01:00", answers=[reply("time_conflict", "요청 문장: 13:00")]))
+    selected = rules.inspect(
+        req(
+            "오후 1시에 입을 코디",
+            time="01:00",
+            answers=[reply("time_conflict", "요청 문장: 13:00")],
+        )
+    )
     assert selected.decision == "ready"
     assert selected.resolved_request.time == "13:00"
 
@@ -136,7 +157,9 @@ def test_missing_time_date_never_prompts_on_general_request(rules):
 def test_unknown_trip_destination_one_question_and_merge(rules):
     first = rules.inspect(req("내일 여행 가는데 편하게 입고 싶어"))
     assert first.question_id == "destination"
-    second = rules.inspect(req(first.resolved_request.message, answers=[reply("destination", "강릉")]))
+    second = rules.inspect(
+        req(first.resolved_request.message, answers=[reply("destination", "강릉")])
+    )
     assert second.decision == "ready"
     assert second.resolved_request.place == "강릉"
     assert "강릉" in second.resolved_request.message
@@ -145,7 +168,9 @@ def test_unknown_trip_destination_one_question_and_merge(rules):
 def test_formal_occasion_one_question(rules):
     first = rules.inspect(req("격식 있는 자리에 갈 코디 추천"))
     assert first.question_id == "occasion"
-    answer = rules.inspect(req("격식 있는 자리에 갈 코디 추천", answers=[reply("occasion", "면접")]))
+    answer = rules.inspect(
+        req("격식 있는 자리에 갈 코디 추천", answers=[reply("occasion", "면접")])
+    )
     assert answer.decision == "ready"
     assert "행사 종류: 면접" in answer.resolved_request.message
 
@@ -156,7 +181,9 @@ def test_multiple_questions_bounded(rules):
     assert first.question_id == "destination"
     second = rules.inspect(req(prompt, answers=[reply("destination", "도쿄")]))
     assert second.question_id == "occasion"
-    third = rules.inspect(req(prompt, answers=[reply("destination", "도쿄"), reply("occasion", "가족 결혼식")]))
+    third = rules.inspect(
+        req(prompt, answers=[reply("destination", "도쿄"), reply("occasion", "가족 결혼식")])
+    )
     assert third.decision == "ready"
     assert third.resolved_request.place == "도쿄"
 
@@ -165,9 +192,28 @@ def test_multiple_unresolved_conflicts_honor_question_budget(rules):
     prompt = "내일 강릉에 오후 1시 여행"
     first = rules.inspect(req(prompt, place="부산", date="2026-11-25", time="01:00"))
     assert first.question_id == "place_conflict"
-    second = rules.inspect(req(prompt, place="부산", date="2026-11-25", time="01:00", answers=[reply("place_conflict", "입력창: 부산")]))
+    second = rules.inspect(
+        req(
+            prompt,
+            place="부산",
+            date="2026-11-25",
+            time="01:00",
+            answers=[reply("place_conflict", "입력창: 부산")],
+        )
+    )
     assert second.question_id == "date_conflict"
-    third = rules.inspect(req(prompt, place="부산", date="2026-11-25", time="01:00", answers=[reply("place_conflict", "입력창: 부산"), reply("date_conflict", "입력창: 2026-11-25")]))
+    third = rules.inspect(
+        req(
+            prompt,
+            place="부산",
+            date="2026-11-25",
+            time="01:00",
+            answers=[
+                reply("place_conflict", "입력창: 부산"),
+                reply("date_conflict", "입력창: 2026-11-25"),
+            ],
+        )
+    )
     assert third.decision == "ready"
     # The third conflict is settled by the explicitly filled field.
     assert third.resolved_request.time == "01:00"

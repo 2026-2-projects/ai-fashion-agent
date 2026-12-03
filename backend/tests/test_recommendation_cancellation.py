@@ -108,7 +108,9 @@ def request_pair():
         ("commit_admitted", "deadline", 200),
     ],
 )
-def test_signal_isolated_to_one_recommendation(request_pair, point, signal, expected, monkeypatch):
+def test_signal_isolated_to_one_recommendation(
+    request_pair, point, signal, expected, monkeypatch, recommendation_events
+):
     gate = Gate()
     first, second = request_pair
     subject_inserts = []
@@ -202,9 +204,31 @@ def test_signal_isolated_to_one_recommendation(request_pair, point, signal, expe
     assert (subject.status, saved) == (expected, (int(expected == 200), 1))
     assert unaffected.status == 200
     assert len(subject_inserts) == int(point in ("after_insert", "commit_admitted"))
+    events = recommendation_events()
+    survivor_id = unaffected.response_headers[b"x-recommendation-request-id"].decode()
+    starts = [event["request_id"] for event in events if event["event"] == "recommendation_started"]
+    assert len(starts) == len(set(starts)) == 2
+    assert survivor_id in starts and "same-client-value" not in starts
+    (subject_id,) = set(starts) - {survivor_id}
+    outcomes = [
+        (e["request_id"], e["status_code"], e["commit_admitted"])
+        for e in events
+        if e["event"]
+        in {"recommendation_completed", "recommendation_cancelled", "recommendation_timed_out"}
+    ]
+    assert sorted(outcomes) == sorted(
+        [(survivor_id, 200, True), (subject_id, expected or 499, expected == 200)]
+    )
+    signal_event = {
+        "asgi_cancel": "asgi_cancelled",
+        "deadline": "deadline_reached",
+        "disconnect": "client_disconnected",
+    }[signal]
+    assert [e["request_id"] for e in events if e["event"] == signal_event] == [subject_id]
     if signal == "asgi_cancel":
         assert subject_closed.is_set()
         return
     assert signal != "disconnect" or subject.delivered.is_set()
     id_header = b"x-recommendation-request-id"
     assert subject.response_headers[id_header] != unaffected.response_headers[id_header]
+    assert subject.response_headers[id_header].decode() == subject_id

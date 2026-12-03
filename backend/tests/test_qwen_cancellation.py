@@ -79,7 +79,9 @@ def test_late_reply_is_rejected_before_parsing_or_generating_reasons(monkeypatch
         )
 
 
-def test_real_peer_sees_only_cancelled_request_eof_while_other_request_completes():
+def test_real_peer_sees_only_cancelled_request_eof_while_other_request_completes(
+    recommendation_events,
+):
     pending_id, healthy_id = "local-cancelled", "local-survivor"
     arrived = {pending_id: Event(), healthy_id: Event()}
     received_ids = []
@@ -103,6 +105,7 @@ def test_real_peer_sees_only_cancelled_request_eof_while_other_request_completes
                 self.send_error(500)
                 return
             self.send_response(200)
+            self.send_header("X-Request-Id", received_id)
             self.send_header("Content-Length", "2")
             self.end_headers()
             self.wfile.write(b"ok")
@@ -131,6 +134,15 @@ def test_real_peer_sees_only_cancelled_request_eof_while_other_request_completes
                 assert eof.wait(3), "local server never observed its HTTP connection close"
                 assert second.result(timeout=3) == b"ok"
                 assert sorted(received_ids) == sorted(arrived)
+                events = recommendation_events()
+                assert sorted(
+                    e["model_request_id"] for e in events if e["event"] == "model_request_started"
+                ) == sorted(received_ids)
+                assert [
+                    (e["request_id"], e["model_header_id"])
+                    for e in events
+                    if e["event"] == "model_headers_received"
+                ] == [(healthy_id, healthy_id)]
         finally:
             server.shutdown()
             thread.join()

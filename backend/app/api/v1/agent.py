@@ -1,8 +1,6 @@
 """WBS 4.5 Agent Core·Tool Calling HTTP 엔드포인트."""
 
 import json
-import logging
-import re
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -35,6 +33,7 @@ from app.agent.errors import (
     InferenceUnavailableError,
 )
 from app.agent.factory import create_inference_engine
+from app.agent.request_trace import trace_recommendation
 from app.agent.service import AgentResultError, AgentService
 from app.agent.tool_registry import (
     AgentRoutingError,
@@ -64,7 +63,6 @@ from app.services.google_calendar import (
 )
 from app.services.wardrobe_ownership import WardrobeChangedError, lock_owned_wardrobe_items
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/agent", tags=["Agent"])
 CurrentUser = Annotated[dict, Depends(get_current_user)]
 Database = Annotated[Session, Depends(get_db)]
@@ -131,19 +129,10 @@ async def recommend(
     scope = RecommendationScope(uuid4().hex, getattr(service, "request_timeout_seconds", None))
     request_headers = {"X-Recommendation-Request-Id": scope.request_id}
     response.headers.update(request_headers)
-    edge_id = request.headers.get("x-railway-request-id", "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", edge_id):
-        edge_id = "-"
+    trace_recommendation(
+        scope, "recommendation_started", edge_id=request.headers.get("x-railway-request-id")
+    )
     outcome: AgentRecommendationResponse | Exception
-
-    def log_event(event: str) -> None:
-        logger.warning(
-            "Recommendation %s request_id=%s railway_request_id=%s commit_admitted=%s",
-            event,
-            scope.request_id,
-            edge_id,
-            scope.commit_started,
-        )
 
     async def work() -> None:
         nonlocal outcome
@@ -156,11 +145,19 @@ async def recommend(
                 )
         except Exception as exc:
             outcome = exc
+            code = exc.status_code if isinstance(exc, HTTPException) else 500
+            event = {499: "recommendation_cancelled", 504: "recommendation_timed_out"}.get(
+                code, "recommendation_failed"
+            )
+            trace_recommendation(scope, event, status_code=code)
+        else:
+            trace_recommendation(scope, "recommendation_completed", status_code=200)
         finally:
             group.cancel_scope.cancel()
 
     async with anyio.create_task_group() as group:
         group.start_soon(work)
+        asgi_cancelled = False
         try:
             # FastAPI has already consumed the request body.
             with anyio.move_on_after(scope.remaining_seconds) as timer:
@@ -168,18 +165,21 @@ async def recommend(
                     pass
             if timer.cancel_called:
                 scope.expire()
-                log_event("deadline_reached")
+                trace_recommendation(scope, "deadline_reached")
             else:
                 scope.cancel()
-                log_event("client_disconnected")
+                trace_recommendation(scope, "client_disconnected")
+        except anyio.get_cancelled_exc_class():
+            asgi_cancelled = not group.cancel_scope.cancel_called
+            raise
         finally:
-            # Covers cancellation of the ASGI application itself while work is running.
+            # Apply cancellation before writing diagnostics or releasing the worker.
             scope.cancel()
+            if asgi_cancelled:
+                trace_recommendation(scope, "asgi_cancelled")
 
     if isinstance(outcome, HTTPException):
         outcome.headers = {**(outcome.headers or {}), **request_headers}
-        if outcome.status_code == 504:
-            log_event("timeout_response")
     if isinstance(outcome, Exception):
         raise outcome
     return outcome
@@ -207,7 +207,10 @@ def _recommend_and_save(
                 result=result,
             )
         except SQLAlchemyError as exc:
-            db.rollback()
+            try:
+                db.rollback()
+            finally:
+                trace_recommendation(scope, "recommendation_save_failed", status_code=500)
             raise HTTPException(
                 status_code=500,
                 detail="추천 결과 저장 중 오류가 발생했습니다.",

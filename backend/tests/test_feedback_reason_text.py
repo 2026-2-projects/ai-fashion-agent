@@ -62,7 +62,9 @@ class FeedbackReasonPayloadTests(unittest.TestCase):
                 self.assertEqual(self.other("\u00a0 \t" + value + "\r\n\u3000").reason_text, value)
                 with self.assertRaises(ValidationError):
                     self.other(value + "한")
-        self.assertEqual(self.other("  색 조합\n조금\t어색해요  ").reason_text, "색 조합\n조금\t어색해요")
+        self.assertEqual(
+            self.other("  색 조합\n조금\t어색해요  ").reason_text, "색 조합\n조금\t어색해요"
+        )
 
     def test_disallowed_controls_are_rejected_before_trimming(self):
         forbidden = [code for code in range(32) if code not in (9, 10, 13)]

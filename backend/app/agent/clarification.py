@@ -12,8 +12,9 @@ writes a database. The caller still uses the existing authenticated/CSRF-checked
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
-from typing import Callable, Literal, Protocol
+from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -36,7 +37,7 @@ class ClarificationAnswer(BaseModel):
     answer: str = Field(min_length=1, max_length=100)
 
     @model_validator(mode="after")
-    def normalize_answer(self) -> "ClarificationAnswer":
+    def normalize_answer(self) -> ClarificationAnswer:
         self.answer = self.answer.strip()
         if not self.answer:
             raise ValueError("답변을 입력해 주세요.")
@@ -50,7 +51,7 @@ class ClarificationRequest(AgentRecommendationRequest):
     skip: bool = False
 
     @model_validator(mode="after")
-    def check_fields(self) -> "ClarificationRequest":
+    def check_fields(self) -> ClarificationRequest:
         ids = [a.question_id for a in self.answers]
         if len(ids) != len(set(ids)):
             raise ValueError("같은 질문에는 한 번만 답변할 수 있습니다.")
@@ -93,11 +94,21 @@ _CITY_NAMES = (
     "싱가포르", "하노이", "다낭", "파리", "런던", "뉴욕", "로마",
 )
 _CITY_PATTERN = re.compile(
-    r"(?<![가-힣A-Za-z])(?P<city>" + "|".join(map(re.escape, sorted(_CITY_NAMES, key=len, reverse=True)))
+    r"(?<![가-힣A-Za-z])(?P<city>"
+    + "|".join(map(re.escape, sorted(_CITY_NAMES, key=len, reverse=True)))
     + r")(?:시|도)?(?=$|[\s,.!?~]|에서|으로|로|에|을|를|까지|부터|쪽)",
 )
 _TRAVEL_WORDS = ("여행", "출장", "관광", "캠핑", "나들이", "놀러", "바다 보러")
-_FORMAL_WORDS = ("격식", "포멀", "정장", "중요한 자리", "중요한 모임", "중요한 행사", "공식 행사", "행사에")
+_FORMAL_WORDS = (
+    "격식",
+    "포멀",
+    "정장",
+    "중요한 자리",
+    "중요한 모임",
+    "중요한 행사",
+    "공식 행사",
+    "행사에",
+)
 _KNOWN_OCCASIONS = (
     "결혼식", "면접", "장례식", "돌잔치", "졸업식", "입학식", "소개팅",
     "회사 회의", "비즈니스 미팅", "공식 발표", "세미나", "학회", "취업 설명회",
@@ -199,7 +210,12 @@ def _append_notes(message: str, notes: list[str]) -> str:
     return updated
 
 
-def _ask(question_id: QuestionId, question: str, suggestions: list[str], resolved: AgentRecommendationRequest) -> ClarificationResponse:
+def _ask(
+    question_id: QuestionId,
+    question: str,
+    suggestions: list[str],
+    resolved: AgentRecommendationRequest,
+) -> ClarificationResponse:
     return ClarificationResponse(
         decision="ask", question_id=question_id, question=question,
         suggestions=suggestions, resolved_request=resolved,
@@ -243,15 +259,24 @@ class RuleBasedClarificationPolicy:
             conflict_items.append(("time_conflict", "시간", chosen_time, mentioned_time))
 
         for question_id in _CONFLICT_IDS:
-            if question_id in answers and not any(item[0] == question_id for item in conflict_items):
-                raise ValueError("이전에 확인하던 입력 정보가 변경됐어요. 처음부터 다시 추천해 주세요.")
+            if question_id in answers and not any(
+                item[0] == question_id for item in conflict_items
+            ):
+                raise ValueError(
+                    "이전에 확인하던 입력 정보가 변경됐어요. 처음부터 다시 추천해 주세요."
+                )
 
         for qid, label, form_value, text_value in conflict_items:
             suggestions = [f"입력창: {form_value}", f"요청 문장: {text_value}"]
             selected = answers.get(qid)
             if selected is None and not request.skip and len(request.answers) < _MAX_QUESTIONS:
                 provisional = resolved(base_message)
-                return _ask(qid, f"{label} 정보가 서로 달라요. 어느 쪽을 사용할까요?", suggestions, provisional)
+                return _ask(
+                    qid,
+                    f"{label} 정보가 서로 달라요. 어느 쪽을 사용할까요?",
+                    suggestions,
+                    provisional,
+                )
             if selected is not None and selected not in suggestions:
                 raise ValueError(f"{label}는 표시된 두 옵션 중 하나를 선택해 주세요.")
             final_value = text_value if selected == suggestions[1] else form_value
